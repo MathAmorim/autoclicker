@@ -1,4 +1,4 @@
-# AutoClicker Pro: Especificação Técnica e Manual de Arquitetura (v1.5.0)
+# AutoClicker Pro: Especificação Técnica e Manual de Arquitetura (v1.6.0)
 
 Documentação técnica oficial para o desenvolvimento, manutenção e implantação da plataforma **AutoClicker Pro**. Projetado sob princípios de alta eficiência, isolamento de threads e baixa sobrecarga no ambiente corporativo Windows.
 

@@ -1,5 +1,9 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.6.0 — Captura de Teclas nas Macros e Ordem das Abas)
+- [x] Invertida a posição das abas **Macros** e **Humanização** (`Mouse`, `Teclado`, `Múltiplos Pontos`, `Macros`, `Humanização`).
+- [x] Adicionada captura direta ao pressionar a tecla/combinação (ou botão extra do mouse) para definir a **Hotkey** e as **Teclas da Macro**.
+
 ## Concluído (v1.5.0 — Fase 4: Macros por Hotkey com Anti-Detecção)
 - [x] Sistema completo de **Macros de Teclado por Hotkey** (aba **Macros**) salvo dentro dos perfis JSON.
 - [x] Atraso individual configurável por tecla com unidade (**`ms`**, **`s`**, **`min`**) e suporte a combinações (`ctrl+e`, etc.).

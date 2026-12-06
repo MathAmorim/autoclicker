@@ -23,6 +23,8 @@ from core.humanizer import (
 from core.window_utils import color_matches, is_target_window_focused
 from core.hotkey_listener import parse_hotkey_string, resolve_hold_vk
 from core.macro_runner import MacroRunner, step_delay_to_seconds
+from gui.widgets.key_capture import qt_key_event_to_string
+from PyQt6.QtCore import Qt
 
 
 class TestAutoClickerCore(unittest.TestCase):
@@ -327,6 +329,23 @@ class TestAutoClickerCore(unittest.TestCase):
         self.assertLessEqual(waits[0], 0.11)
         self.assertGreaterEqual(waits[1], 0.9)
         self.assertLessEqual(waits[1], 1.1)
+
+    def test_qt_key_capture_mapping(self):
+        """Validates Qt key press conversion to normalized key/combination strings."""
+        self.assertEqual(qt_key_event_to_string(Qt.Key.Key_F2, Qt.KeyboardModifier.NoModifier), "F2")
+        self.assertEqual(
+            qt_key_event_to_string(Qt.Key.Key_E, Qt.KeyboardModifier.ControlModifier),
+            "Ctrl+e",
+        )
+        self.assertEqual(
+            qt_key_event_to_string(
+                Qt.Key.Key_V,
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+            ),
+            "Ctrl+Shift+v",
+        )
+        self.assertEqual(qt_key_event_to_string(Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier), "space")
+        self.assertIsNone(qt_key_event_to_string(Qt.Key.Key_Control, Qt.KeyboardModifier.ControlModifier))
 
 
 if __name__ == "__main__":

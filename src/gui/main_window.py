@@ -244,7 +244,7 @@ class MainWindow(QMainWindow):
         self.combo_tips = QComboBox(self)
         self.combo_tips.setView(QListView())
         self.combo_tips.setItemDelegate(QStyledItemDelegate())
-        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Humanização", "Macros", "Atalhos Globais"])
+        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Macros", "Humanização", "Atalhos Globais"])
 
         self.lbl_tip_desc = QLabel(self)
         self.lbl_tip_desc.setWordWrap(True)
@@ -259,7 +259,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.5.0", self)
+        lbl_version = QLabel("Versão: 1.6.0", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -375,8 +375,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.mouse_panel, "Mouse")
         self.tabs.addTab(self.key_panel, "Teclado")
         self.tabs.addTab(self.points_panel, "Múltiplos Pontos")
-        self.tabs.addTab(self.humanization_panel, "Humanização")
         self.tabs.addTab(self.macro_panel, "Macros")
+        self.tabs.addTab(self.humanization_panel, "Humanização")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.macro_panel.macros_changed.connect(self._sync_macro_hotkeys)
         self.macro_panel.test_macro_requested.connect(self._on_test_macro)
@@ -457,8 +457,8 @@ class MainWindow(QMainWindow):
             0: "<b>Mouse:</b> Automatiza cliques (simples/duplos) na posição atual ou em coordenadas fixas capturadas.",
             1: "<b>Teclado:</b> Simula teclas simples, combinações (ex: Ctrl+C) ou sequências com atrasos locais.",
             2: "<b>Múltiplos Pontos:</b> Sequência de cliques em locais diferentes. Ignora o atraso global e usa tempos locais.",
-            3: "<b>Humanização:</b> Jitter de coordenadas, movimento suave, duração aleatória, foco por aplicativo e gatilho de pixel.",
-            4: "<b>Macros:</b> Salve sequências de teclas com atrasos individuais (ms/s/min), anti-detecção e hotkey dedicada.",
+            3: "<b>Macros:</b> Salve sequências de teclas com atrasos individuais (ms/s/min), anti-detecção e hotkey capturada ao pressionar.",
+            4: "<b>Humanização:</b> Jitter de coordenadas, movimento suave, duração aleatória, foco por aplicativo e gatilho de pixel.",
             5: "<b>Atalhos Globais:</b> Teclas rápidas de controle:<br>• <b>F6:</b> Iniciar/Retomar<br>• <b>F7:</b> Pausar<br>• <b>F8:</b> Parar"
         }
         self.lbl_tip_desc.setText(explanations.get(index, ""))

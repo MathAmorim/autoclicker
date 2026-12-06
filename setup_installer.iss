@@ -3,7 +3,7 @@
 [Setup]
 AppId={{5E0E4632-47BA-41B0-9C3E-F29D3EF4FF9D}}
 AppName=AutoClicker Pro
-AppVersion=1.5.0
+AppVersion=1.6.0
 DefaultDirName={commonpf}\AutoClicker Pro
 DefaultGroupName=AutoClicker Pro
 UninstallDisplayIcon={app}\AutoClickerPro.exe
