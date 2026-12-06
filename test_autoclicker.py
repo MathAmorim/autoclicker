@@ -22,6 +22,7 @@ from core.humanizer import (
 )
 from core.window_utils import color_matches, is_target_window_focused
 from core.hotkey_listener import parse_hotkey_string, resolve_hold_vk
+from core.macro_runner import MacroRunner, step_delay_to_seconds
 
 
 class TestAutoClickerCore(unittest.TestCase):
@@ -283,6 +284,49 @@ class TestAutoClickerCore(unittest.TestCase):
         executor._record_action(cycle_done=True)
         self.assertEqual(executor._actions_count, 2)
         self.assertEqual(executor._cycles_count, 1)
+
+    def test_macro_delay_units(self):
+        """Validates macro step delay unit conversions (ms, s, min)."""
+        self.assertAlmostEqual(step_delay_to_seconds(250, "ms"), 0.25)
+        self.assertAlmostEqual(step_delay_to_seconds(2, "s"), 2.0)
+        self.assertAlmostEqual(step_delay_to_seconds(1.5, "min"), 90.0)
+
+    @patch.object(WindowsInputSimulator, "send_combination")
+    @patch.object(WindowsInputSimulator, "tap_key")
+    def test_macro_runner_steps_and_antidetect(self, mock_tap, mock_combo):
+        """Validates MacroRunner dispatches single keys, combinations, units, and anti-detect hold time."""
+        import threading
+        runner = MacroRunner()
+        stop_evt = threading.Event()
+        waits = []
+        stop_evt.wait = lambda sec: (waits.append(sec) or False)
+
+        macro = {
+            "name": "Combo Teste",
+            "anti_detect_enabled": True,
+            "delay_jitter_pct": 10,
+            "hold_min_ms": 40,
+            "hold_max_ms": 60,
+            "steps": [
+                {"key": "q", "delay": 100, "unit": "ms"},
+                {"key": "ctrl+e", "delay": 1, "unit": "s"},
+            ],
+        }
+        runner.execute_steps_once(macro, stop_evt, safety_limit_ms=10)
+
+        self.assertEqual(mock_tap.call_count, 1)
+        self.assertEqual(mock_tap.call_args.args[0], "q")
+        hold_used = mock_tap.call_args.kwargs["duration"]
+        self.assertGreaterEqual(hold_used, 0.04)
+        self.assertLessEqual(hold_used, 0.06)
+
+        self.assertEqual(mock_combo.call_count, 1)
+        self.assertEqual(mock_combo.call_args.args[0], ["ctrl", "e"])
+        self.assertEqual(len(waits), 2)
+        self.assertGreaterEqual(waits[0], 0.09)
+        self.assertLessEqual(waits[0], 0.11)
+        self.assertGreaterEqual(waits[1], 0.9)
+        self.assertLessEqual(waits[1], 1.1)
 
 
 if __name__ == "__main__":
