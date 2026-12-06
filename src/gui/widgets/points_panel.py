@@ -4,15 +4,19 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QListView, QLineEdit,
     QScrollArea
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from .overlay import ScreenOverlay
+from .points_overlay import PointsOverlayManager
 
 class PointsPanel(QWidget):
     """Panel containing multiple click points automation configurations."""
 
+    points_changed = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.main_window = parent
+        self.points_overlay = PointsOverlayManager()
         self.init_ui()
 
     def init_ui(self):
@@ -112,6 +116,10 @@ class PointsPanel(QWidget):
         self.btn_remove = QPushButton("Remover", self)
         self.btn_clear = QPushButton("Limpar", self)
 
+        self.btn_toggle_overlay = QPushButton("Mostrar Pontos", self)
+        self.btn_toggle_overlay.setCheckable(True)
+        self.btn_toggle_overlay.setToolTip("Exibe marcadores numerados translúcidos sobre a tela.")
+
         lbl_loop = QLabel("Loop:", self)
         self.combo_loop_mode = QComboBox(self)
         self.combo_loop_mode.setView(QListView())
@@ -121,6 +129,7 @@ class PointsPanel(QWidget):
         row3_layout.addWidget(self.btn_down)
         row3_layout.addWidget(self.btn_remove)
         row3_layout.addWidget(self.btn_clear)
+        row3_layout.addWidget(self.btn_toggle_overlay)
         row3_layout.addWidget(lbl_loop)
         row3_layout.addWidget(self.combo_loop_mode, 1)
         points_layout.addLayout(row3_layout)
@@ -135,6 +144,8 @@ class PointsPanel(QWidget):
         self.btn_clear.clicked.connect(self._clear_points)
         self.btn_up.clicked.connect(self._move_up)
         self.btn_down.clicked.connect(self._move_down)
+        self.btn_toggle_overlay.toggled.connect(self._on_toggle_points_overlay)
+        self.points_changed.connect(self.refresh_points_overlay)
 
     def _open_overlay(self):
         from PyQt6.QtWidgets import QApplication
@@ -167,6 +178,37 @@ class PointsPanel(QWidget):
                 overlay.close()
             self.overlays.clear()
 
+
+    def _get_current_jitter_radius(self) -> int:
+        if self.main_window and hasattr(self.main_window, 'humanization_panel'):
+            hcfg = self.main_window.humanization_panel.get_config()
+            if hcfg.get('jitter_enabled'):
+                return int(hcfg.get('jitter_radius', 0))
+        return 0
+
+    def _on_toggle_points_overlay(self, checked: bool):
+        if checked:
+            self.btn_toggle_overlay.setText("Ocultar Pontos")
+            self.points_overlay.show_points(
+                self.get_config().get('points', []),
+                jitter_radius=self._get_current_jitter_radius()
+            )
+        else:
+            self.btn_toggle_overlay.setText("Mostrar Pontos")
+            self.points_overlay.hide()
+
+    def refresh_points_overlay(self):
+        if self.points_overlay.is_visible():
+            self.points_overlay.refresh(
+                self.get_config().get('points', []),
+                jitter_radius=self._get_current_jitter_radius()
+            )
+
+    def hide_overlay(self):
+        if self.btn_toggle_overlay.isChecked():
+            self.btn_toggle_overlay.setChecked(False)
+        else:
+            self.points_overlay.hide()
 
     def _add_point(self):
         name_str = self.txt_name.text().strip()
@@ -210,28 +252,33 @@ class PointsPanel(QWidget):
         self.table_points.setCellWidget(row, 6, combo_unit)
 
         self.txt_name.clear()
+        self.points_changed.emit()
 
     def _remove_point(self):
         curr_row = self.table_points.currentRow()
         if curr_row >= 0:
             self.table_points.removeRow(curr_row)
+            self.points_changed.emit()
 
     def _clear_points(self):
         self.table_points.setRowCount(0)
         self.picked_coords = (0, 0)
         self.lbl_current_coords.setText("Coord: (0, 0)")
+        self.points_changed.emit()
 
     def _move_up(self):
         row = self.table_points.currentRow()
         if row > 0:
             self._swap_rows(row, row - 1)
             self.table_points.setCurrentCell(row - 1, 0)
+            self.points_changed.emit()
 
     def _move_down(self):
         row = self.table_points.currentRow()
         if row >= 0 and row < self.table_points.rowCount() - 1:
             self._swap_rows(row, row + 1)
             self.table_points.setCurrentCell(row + 1, 0)
+            self.points_changed.emit()
 
     def _swap_rows(self, row1, row2):
         for col in range(self.table_points.columnCount()):
@@ -340,3 +387,4 @@ class PointsPanel(QWidget):
 
         loop_mode = config.get('loop_mode', 'sequential')
         self.combo_loop_mode.setCurrentIndex(1 if loop_mode == 'once' else 0)
+        self.points_changed.emit()
