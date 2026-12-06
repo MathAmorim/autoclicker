@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from core.hotkey_listener import parse_hotkey_string, resolve_hold_vk
+from .key_capture import KeyCaptureInput
 
 
 class MacroPanel(QWidget):
@@ -95,14 +96,15 @@ class MacroPanel(QWidget):
         row1.addWidget(self.chk_macro_active)
         ed_layout.addLayout(row1)
 
-        # Row 2: Hotkey + Trigger Mode
+        # Row 2: Hotkey (press-to-capture) + Trigger Mode
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("Hotkey:", self))
-        self.combo_hotkey = QComboBox(self)
-        self.combo_hotkey.setEditable(True)
-        self.combo_hotkey.setView(QListView())
-        self.combo_hotkey.addItems(self.HOTKEY_PRESETS)
-        row2.addWidget(self.combo_hotkey, 1)
+        self.hotkey_input = KeyCaptureInput(
+            placeholder="Ex: F1, Alt+1, mouse_x1",
+            allow_mouse_buttons=True,
+            parent=self,
+        )
+        row2.addWidget(self.hotkey_input, 1)
 
         row2.addWidget(QLabel("Disparo:", self))
         self.combo_trigger_mode = QComboBox(self)
@@ -152,10 +154,13 @@ class MacroPanel(QWidget):
         self.table_steps.setMinimumHeight(140)
         ed_layout.addWidget(self.table_steps, 1)
 
-        # Add step row
+        # Add step row (with press-to-capture key input)
         add_row = QHBoxLayout()
-        self.edit_step_key = QLineEdit(self)
-        self.edit_step_key.setPlaceholderText("Ex: q, ctrl+e, space, enter")
+        self.edit_step_key = KeyCaptureInput(
+            placeholder="Ex: q, ctrl+e, space, enter",
+            allow_mouse_buttons=False,
+            parent=self,
+        )
 
         self.spin_step_delay = QSpinBox(self)
         self.spin_step_delay.setRange(0, 3600000)
@@ -290,7 +295,7 @@ class MacroPanel(QWidget):
 
         self.edit_name.setText(m.get("name", ""))
         self.chk_macro_active.setChecked(bool(m.get("enabled", True)))
-        self.combo_hotkey.setCurrentText(m.get("hotkey", "F1"))
+        self.hotkey_input.setText(m.get("hotkey", "F1"))
         self.combo_trigger_mode.setCurrentIndex(1 if m.get("trigger_mode") == "hold" else 0)
 
         self.chk_anti_detect.setChecked(bool(m.get("anti_detect_enabled", False)))
@@ -374,7 +379,7 @@ class MacroPanel(QWidget):
 
     def _collect_editor_macro(self) -> dict | None:
         name = self.edit_name.text().strip() or f"Macro {self._current_idx + 1}"
-        hotkey = self.combo_hotkey.currentText().strip()
+        hotkey = self.hotkey_input.text().strip()
         try:
             # Accept either standard hotkey or mouse extra button
             if hotkey.lower() in ("mouse_x1", "mouse_x2", "mouse_middle"):
