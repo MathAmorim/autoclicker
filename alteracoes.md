@@ -1,5 +1,8 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.6.1 — Logs de Ativação de Macros)
+- [x] Registro no Log de Eventos ao ativar/desativar a escuta de macros, ao acionar cada macro pela hotkey e aviso caso o aplicativo alvo não esteja em foco.
+
 ## Concluído (v1.6.0 — Captura de Teclas nas Macros e Ordem das Abas)
 - [x] Invertida a posição das abas **Macros** e **Humanização** (`Mouse`, `Teclado`, `Múltiplos Pontos`, `Macros`, `Humanização`).
 - [x] Adicionada captura direta ao pressionar a tecla/combinação (ou botão extra do mouse) para definir a **Hotkey** e as **Teclas da Macro**.

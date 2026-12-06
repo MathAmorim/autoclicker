@@ -56,6 +56,9 @@ class MacroRunner(QObject):
             stop_evt = threading.Event()
             self._active_stops[name] = stop_evt
 
+        hotkey = (macro.get("hotkey") or "-").strip()
+        self.log_message.emit("info", f"Macro '{name}' acionada ({hotkey}).")
+
         t = threading.Thread(
             target=self._run_macro_worker,
             args=(name, macro, stop_evt, safety_limit_ms, target_app, repeat_while_fn),
@@ -98,6 +101,8 @@ class MacroRunner(QObject):
                 return
 
             if target_app and not is_target_window_focused(target_app):
+                name = (macro.get("name") or "Macro").strip()
+                self.log_message.emit("warning", f"Macro '{name}' ignorada: aplicativo alvo '{target_app}' não está em foco.")
                 return
 
             key = (step.get("key") or "").strip()
