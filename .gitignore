@@ -18,6 +18,7 @@ dist/
 # Logs and local user profiles
 *.log
 default_profile.json
+profiles/
 
 # IDE / OS
 .vscode/

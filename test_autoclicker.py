@@ -21,6 +21,7 @@ from core.humanizer import (
     apply_delay_jitter,
 )
 from core.window_utils import color_matches, is_target_window_focused
+from core.hotkey_listener import parse_hotkey_string, resolve_hold_vk
 
 
 class TestAutoClickerCore(unittest.TestCase):
@@ -246,6 +247,42 @@ class TestAutoClickerCore(unittest.TestCase):
             # Same color in 'change' mode should NOT trigger yet
             executor.settings["humanization_config"]["pixel_mode"] = "change"
             self.assertFalse(executor._check_conditions_ready())
+
+    def test_profile_manager_crud(self):
+        """Validates named profile listing, duplication, renaming, and deletion."""
+        profiles_dir = os.path.join(self.test_dir, "profiles")
+        path = ProfileManager.get_profile_path(profiles_dir, "Jogo: RPG/1")
+        self.assertTrue(path.endswith("Jogo RPG1.json"))
+
+        self.assertTrue(ProfileManager.save_profile(path, {"mode": "points"}))
+        self.assertEqual(ProfileManager.list_profiles(profiles_dir), ["Jogo RPG1"])
+
+        self.assertTrue(ProfileManager.duplicate_profile(profiles_dir, "Jogo RPG1", "Backup"))
+        self.assertEqual(ProfileManager.list_profiles(profiles_dir), ["Backup", "Jogo RPG1"])
+
+        self.assertTrue(ProfileManager.rename_profile(profiles_dir, "Backup", "Farm"))
+        self.assertEqual(ProfileManager.list_profiles(profiles_dir), ["Farm", "Jogo RPG1"])
+
+        self.assertTrue(ProfileManager.delete_profile(profiles_dir, "Farm"))
+        self.assertEqual(ProfileManager.list_profiles(profiles_dir), ["Jogo RPG1"])
+
+    def test_hotkey_parsing_and_hold_vk(self):
+        """Validates custom hotkey string parsing and Hold-to-Click VK resolution."""
+        self.assertEqual(parse_hotkey_string("F6"), ([], 0x75))
+        self.assertEqual(parse_hotkey_string("Ctrl+Shift+A"), (["ctrl", "shift"], 0x41))
+        self.assertEqual(resolve_hold_vk("mouse_x1"), 0x05)
+        self.assertEqual(resolve_hold_vk("mouse_x2"), 0x06)
+
+        with self.assertRaises(ValueError):
+            parse_hotkey_string("InvalidMod+F6")
+
+    def test_executor_stats_counters(self):
+        """Validates actions and cycles counter tracking in AutoClickerExecutor."""
+        executor = AutoClickerExecutor()
+        executor._record_action(cycle_done=False)
+        executor._record_action(cycle_done=True)
+        self.assertEqual(executor._actions_count, 2)
+        self.assertEqual(executor._cycles_count, 1)
 
 
 if __name__ == "__main__":

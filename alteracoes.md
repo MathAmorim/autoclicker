@@ -1,5 +1,12 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.4.0 — Fase 3: UX, Controles e Produtividade)
+- [x] Atalhos globais configuráveis (Iniciar/Pausar/Parar) + modo **Segurar para Clicar (Hold-to-Click)** com teclas ou botões extras do mouse.
+- [x] Gerenciador de perfis nomeados em `profiles/` (criar, salvar, duplicar, renomear, excluir, troca rápida + importar/exportar JSON).
+- [x] **System Tray** (bandeja do Windows) + **Mini-HUD Flutuante** arrastável *Always-on-Top*.
+- [x] **Overlay Visual dos Pontos** (*click-through*) exibindo marcadores numerados, caminho e raio de jitter sobre a tela.
+- [x] **Estatísticas em Tempo Real** (Ações, Ciclos, Tempo decorrido e CPS) na janela principal e no Mini-HUD.
+
 ## Concluído (v1.3.0 — Fase 2: Humanização & Anti-Detecção)
 - [x] Dispersão de coordenadas (Jitter gaussiano configurável em `± px`).
 - [x] Movimento suave do cursor em curva Bézier quadrática com variação de velocidade.

@@ -11,8 +11,9 @@ class AutoClickerExecutor(QThread):
     QThread responsible for running the automation loop (clicks, key presses, sequences, points).
     Communicates back to the main window through signals.
     """
-    log_message = pyqtSignal(str, str)  # (level: 'info'|'warning'|'error', message)
-    status_changed = pyqtSignal(str)     # 'running', 'paused', 'stopped'
+    log_message = pyqtSignal(str, str)       # (level: 'info'|'warning'|'error', message)
+    status_changed = pyqtSignal(str)          # 'running', 'paused', 'stopped'
+    stats_updated = pyqtSignal(int, int, float)  # (actions_count, cycles_count, elapsed_seconds)
     finished_loop = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -27,6 +28,10 @@ class AutoClickerExecutor(QThread):
         self.is_active = False
         self._waiting_for_focus = False
         self._waiting_for_pixel = False
+        self._actions_count = 0
+        self._cycles_count = 0
+        self._start_time = 0.0
+        self._last_stats_emit = 0.0
 
     def configure(self, settings: dict):
         """Loads execution configuration settings."""
@@ -65,8 +70,13 @@ class AutoClickerExecutor(QThread):
         self._pause_event.set()
         self._waiting_for_focus = False
         self._waiting_for_pixel = False
+        self._actions_count = 0
+        self._cycles_count = 0
+        self._start_time = time.monotonic()
+        self._last_stats_emit = 0.0
         self.is_active = True
         self.status_changed.emit('running')
+        self.stats_updated.emit(0, 0, 0.0)
         
         self.log_message.emit('info', "Automação iniciada.")
 
@@ -87,9 +97,22 @@ class AutoClickerExecutor(QThread):
             self.is_active = False
             self._stop_event.clear()
             self._pause_event.set()
+            elapsed = max(0.0, time.monotonic() - self._start_time) if self._start_time else 0.0
+            self.stats_updated.emit(self._actions_count, self._cycles_count, elapsed)
             self.status_changed.emit('stopped')
             self.log_message.emit('info', "Automação finalizada.")
             self.finished_loop.emit()
+
+    def _record_action(self, cycle_done: bool = False):
+        """Increments execution counters and emits throttled stats updates."""
+        self._actions_count += 1
+        if cycle_done:
+            self._cycles_count += 1
+        now = time.monotonic()
+        if (now - self._last_stats_emit) >= 0.2:
+            self._last_stats_emit = now
+            elapsed = max(0.0, now - self._start_time) if self._start_time else 0.0
+            self.stats_updated.emit(self._actions_count, self._cycles_count, elapsed)
 
     def _wait_if_paused(self) -> bool:
         """
@@ -269,6 +292,7 @@ class AutoClickerExecutor(QThread):
             try:
                 hold = self._get_hold_duration(is_mouse=True)
                 WindowsInputSimulator.click_mouse(button, action, x, y, hold_duration=hold)
+                self._record_action(cycle_done=True)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique: {str(e)}")
                 break
@@ -299,17 +323,21 @@ class AutoClickerExecutor(QThread):
                 if action_type == 'tap':
                     for key in keys_input:
                         WindowsInputSimulator.tap_key(key, duration=self._get_hold_duration(is_mouse=False))
+                    self._record_action(cycle_done=True)
                 elif action_type == 'press':
                     for key in keys_input:
                         WindowsInputSimulator.press_key(key)
+                    self._record_action(cycle_done=True)
                 elif action_type == 'release':
                     for key in keys_input:
                         WindowsInputSimulator.release_key(key)
+                    self._record_action(cycle_done=True)
                 elif action_type == 'combination':
                     WindowsInputSimulator.send_combination(keys_input, tap_duration=self._get_hold_duration(is_mouse=False))
+                    self._record_action(cycle_done=True)
                 elif action_type == 'sequence':
                     # Format of keys_input for sequence: [{"key": "ctrl+c", "delay": 500}, ...]
-                    for step in keys_input:
+                    for idx_step, step in enumerate(keys_input):
                         if self._stop_event.is_set() or self._wait_if_paused():
                             break
                         if not self._check_conditions_ready():
@@ -322,8 +350,10 @@ class AutoClickerExecutor(QThread):
                             combo_keys = [k.strip() for k in key.split('+') if k.strip()]
                             if combo_keys:
                                 WindowsInputSimulator.send_combination(combo_keys, tap_duration=hold)
+                                self._record_action(cycle_done=(idx_step == len(keys_input) - 1))
                         elif key:
                             WindowsInputSimulator.tap_key(key, duration=hold)
+                            self._record_action(cycle_done=(idx_step == len(keys_input) - 1))
 
                         step_delay = self._apply_delay_humanization(delay_ms / 1000.0, min_safety)
                         if self._sleep_interruptible(step_delay):
@@ -383,6 +413,8 @@ class AutoClickerExecutor(QThread):
             try:
                 hold = self._get_hold_duration(is_mouse=True)
                 WindowsInputSimulator.click_mouse(button, action, x, y, hold_duration=hold)
+                is_last_pt = (point_index == len(points) - 1)
+                self._record_action(cycle_done=is_last_pt)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique do ponto: {str(e)}")
                 break

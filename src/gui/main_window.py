@@ -3,10 +3,10 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
     QLabel, QComboBox, QSpinBox, QPushButton, QTabWidget,
     QFileDialog, QMessageBox, QSplitter, QListView, QStyledItemDelegate,
-    QGridLayout
+    QGridLayout, QInputDialog, QSystemTrayIcon, QMenu, QApplication
 )
-from PyQt6.QtCore import Qt, pyqtSlot
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt, pyqtSlot, QTimer
+from PyQt6.QtGui import QIcon, QAction
 
 def get_asset_path(relative_path: str) -> str:
     """Returns the absolute path to an asset, handling PyInstaller packaging."""
@@ -17,13 +17,15 @@ def get_asset_path(relative_path: str) -> str:
     return os.path.join(base_dir, relative_path)
 
 from core.executor import AutoClickerExecutor
-from core.hotkey_listener import GlobalHotkeyListener
+from core.hotkey_listener import GlobalHotkeyListener, resolve_hold_vk, is_vk_pressed
 from core.profile_manager import ProfileManager
 from gui.widgets.mouse_panel import MousePanel
 from gui.widgets.key_panel import KeyPanel
 from gui.widgets.points_panel import PointsPanel
 from gui.widgets.humanization_panel import HumanizationPanel
 from gui.widgets.log_panel import LogPanel
+from gui.widgets.mini_hud import MiniHudWindow
+from gui.widgets.hotkeys_dialog import HotkeysDialog
 from gui.styles import DARK_THEME_QSS
 
 class MainWindow(QMainWindow):
@@ -45,19 +47,49 @@ class MainWindow(QMainWindow):
         self.executor = AutoClickerExecutor(self)
         self.hotkey_listener = GlobalHotkeyListener(self)
         self._last_exec_mode = 'mouse'
+        self._profiles_dir = os.path.join(os.getcwd(), "profiles")
+        self._updating_profile_combo = False
+        self._force_quit = False
+
+        # Configurable hotkeys + Hold-to-Click state
+        self.hotkeys_config = {
+            "start": "F6",
+            "pause": "F7",
+            "stop": "F8",
+            "hold_mode_enabled": False,
+            "hold_key": "mouse_x1",
+        }
+        self._hotkey_ids = {}
+        self._hold_vk: int | None = None
+        self._hold_active = False
+
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(30)
+        self._hold_timer.timeout.connect(self._poll_hold_key)
+
+        self.mini_hud = MiniHudWindow()
+        self.mini_hud.start_clicked.connect(self.start_automation)
+        self.mini_hud.pause_clicked.connect(self.toggle_pause)
+        self.mini_hud.stop_clicked.connect(self.stop_automation)
+        self.mini_hud.restore_clicked.connect(self.restore_from_mini_hud)
 
         self.init_ui()
-        self.setup_hotkeys()
-        
-        # Connect executor logs to log panel
+        self._setup_tray_icon()
+        self.hotkey_listener.hotkey_pressed.connect(self._on_hotkey_triggered)
+        self.hotkey_listener.registration_failed.connect(lambda msg: self.log_panel.log('warning', msg))
+        self.apply_hotkeys_config(self.hotkeys_config)
+
+        # Connect executor signals
         self.executor.log_message.connect(self.log_panel.log)
         self.executor.status_changed.connect(self._on_executor_status_changed)
+        self.executor.stats_updated.connect(self._on_stats_updated)
 
-        self.log_panel.log('success', "Atalhos: F6 = Iniciar/Retomar | F7 = Pausar | F8 = Parar")
-
-        # Auto-load default profile if it exists
+        # Populate named profiles (or auto-load legacy default_profile.json)
+        self._refresh_profiles_combo()
         default_profile_path = os.path.join(os.getcwd(), "default_profile.json")
-        if os.path.exists(default_profile_path):
+        if self.combo_profiles.count() > 0:
+            self._load_selected_profile(0)
+        elif os.path.exists(default_profile_path):
             self.load_profile()
 
     def init_ui(self):
@@ -100,31 +132,63 @@ class MainWindow(QMainWindow):
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_status.setStyleSheet("font-size: 13px; color: #a6adc8; padding: 2px;")
 
+        self.btn_hotkeys = QPushButton("Atalhos / Hold", self)
+        self.btn_hotkeys.setMinimumHeight(24)
+
+        hud_row = QHBoxLayout()
+        hud_row.setSpacing(4)
+        self.btn_mini_hud = QPushButton("Mini-HUD", self)
+        self.btn_mini_hud.setMinimumHeight(24)
+        self.btn_tray = QPushButton("Bandeja", self)
+        self.btn_tray.setMinimumHeight(24)
+        hud_row.addWidget(self.btn_mini_hud)
+        hud_row.addWidget(self.btn_tray)
+
         exec_layout.addWidget(self.btn_start)
         exec_layout.addWidget(self.btn_pause)
         exec_layout.addWidget(self.btn_stop)
         exec_layout.addWidget(self.lbl_status)
+        exec_layout.addWidget(self.btn_hotkeys)
+        exec_layout.addLayout(hud_row)
         left_layout.addWidget(exec_group)
 
-        # 2. Profiles Group (Grid layout to save vertical space)
+        # 2. Profiles Group (Named profiles manager + Import/Export)
         profile_group = QGroupBox("Perfis", self)
-        profile_layout = QGridLayout(profile_group)
-        profile_layout.setContentsMargins(8, 12, 8, 8)
-        profile_layout.setSpacing(6)
+        profile_outer = QVBoxLayout(profile_group)
+        profile_outer.setContentsMargins(8, 12, 8, 8)
+        profile_outer.setSpacing(6)
 
-        self.btn_load_profile = QPushButton("Carregar", self)
+        self.combo_profiles = QComboBox(self)
+        self.combo_profiles.setView(QListView())
+        self.combo_profiles.setItemDelegate(QStyledItemDelegate())
+        profile_outer.addWidget(self.combo_profiles)
+
+        profile_layout = QGridLayout()
+        profile_layout.setSpacing(4)
+
         self.btn_save_profile = QPushButton("Salvar", self)
-        self.btn_export_profile = QPushButton("Exportar", self)
+        self.btn_new_profile = QPushButton("Novo", self)
+        self.btn_dup_profile = QPushButton("Duplicar", self)
+        self.btn_ren_profile = QPushButton("Renomear", self)
+        self.btn_del_profile = QPushButton("Excluir", self)
         self.btn_import_profile = QPushButton("Importar", self)
+        self.btn_export_profile = QPushButton("Exportar", self)
 
-        # Short height for buttons to be compact
-        for btn in [self.btn_load_profile, self.btn_save_profile, self.btn_export_profile, self.btn_import_profile]:
-            btn.setMinimumHeight(26)
+        for btn in [
+            self.btn_save_profile, self.btn_new_profile, self.btn_dup_profile,
+            self.btn_ren_profile, self.btn_del_profile,
+            self.btn_import_profile, self.btn_export_profile
+        ]:
+            btn.setMinimumHeight(24)
 
-        profile_layout.addWidget(self.btn_load_profile, 0, 0)
-        profile_layout.addWidget(self.btn_save_profile, 0, 1)
-        profile_layout.addWidget(self.btn_import_profile, 1, 0)
-        profile_layout.addWidget(self.btn_export_profile, 1, 1)
+        profile_layout.addWidget(self.btn_save_profile, 0, 0)
+        profile_layout.addWidget(self.btn_new_profile, 0, 1)
+        profile_layout.addWidget(self.btn_dup_profile, 1, 0)
+        profile_layout.addWidget(self.btn_ren_profile, 1, 1)
+        profile_layout.addWidget(self.btn_del_profile, 2, 0, 1, 2)
+        profile_layout.addWidget(self.btn_import_profile, 3, 0)
+        profile_layout.addWidget(self.btn_export_profile, 3, 1)
+        profile_outer.addLayout(profile_layout)
         left_layout.addWidget(profile_group)
 
         # 3. Monitor Group
@@ -175,7 +239,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.3.0", self)
+        lbl_version = QLabel("Versão: 1.4.0", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -295,6 +359,15 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._on_tab_changed)
         
         top_layout.addWidget(self.tabs)
+
+        # Real-time Statistics Bar
+        self.lbl_stats_bar = QLabel("Ações: 0  |  Ciclos: 0  |  Tempo: 00:00  |  CPS: 0.0", self)
+        self.lbl_stats_bar.setStyleSheet(
+            "background-color: #11111b; border: 1px solid #313244; border-radius: 4px; "
+            "padding: 4px 10px; color: #a6adc8; font-family: Consolas; font-size: 12px;"
+        )
+        top_layout.addWidget(self.lbl_stats_bar)
+
         self.right_splitter.addWidget(top_container)
 
         # Log Panel (Bottom, collapsed by default)
@@ -313,13 +386,24 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self.start_automation)
         self.btn_pause.clicked.connect(self.toggle_pause)
         self.btn_stop.clicked.connect(self.stop_automation)
+        self.btn_hotkeys.clicked.connect(self.open_hotkeys_dialog)
+        self.btn_mini_hud.clicked.connect(self.open_mini_hud)
+        self.btn_tray.clicked.connect(self.minimize_to_tray)
+
+        # Keep visual points overlay synced when jitter changes
+        self.humanization_panel.chk_jitter.toggled.connect(lambda _: self.points_panel.refresh_points_overlay())
+        self.humanization_panel.spin_jitter_radius.valueChanged.connect(lambda _: self.points_panel.refresh_points_overlay())
         
         # Set initial suffixes
         self._on_time_unit_changed(0)
         self._on_tip_topic_changed(0)
         
+        self.combo_profiles.currentIndexChanged.connect(self._load_selected_profile)
         self.btn_save_profile.clicked.connect(self.save_profile)
-        self.btn_load_profile.clicked.connect(self.load_profile)
+        self.btn_new_profile.clicked.connect(self.create_new_profile)
+        self.btn_dup_profile.clicked.connect(self.duplicate_current_profile)
+        self.btn_ren_profile.clicked.connect(self.rename_current_profile)
+        self.btn_del_profile.clicked.connect(self.delete_current_profile)
         self.btn_export_profile.clicked.connect(self.export_profile_json)
         self.btn_import_profile.clicked.connect(self.import_profile_json)
 
@@ -355,35 +439,157 @@ class MainWindow(QMainWindow):
         }
         self.lbl_tip_desc.setText(explanations.get(index, ""))
 
-    def setup_hotkeys(self):
-        """Registers default global hotkeys."""
-        # F6: Start/Resume
-        self.hk_start_id = self.hotkey_listener.register_hotkey([], 0x75) # 0x75 is VK_F6
-        # F7: Pause
-        self.hk_pause_id = self.hotkey_listener.register_hotkey([], 0x76) # 0x76 is VK_F7
-        # F8: Stop
-        self.hk_stop_id = self.hotkey_listener.register_hotkey([], 0x77) # 0x77 is VK_F8
+    def _setup_tray_icon(self):
+        """Creates the Windows System Tray icon and quick context menu."""
+        self.tray_icon = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
 
-        # Connect signals
-        self.hotkey_listener.hotkey_pressed.connect(self._on_hotkey_triggered)
-        
-        # Start hotkey thread
-        self.hotkey_listener.start()
+        icon_path = get_asset_path("icon.png")
+        tray_icon = QIcon(icon_path) if os.path.exists(icon_path) else self.windowIcon()
+        self.tray_icon = QSystemTrayIcon(tray_icon, self)
+        self.tray_icon.setToolTip("AutoClicker Pro")
+
+        menu = QMenu(self)
+        act_show = QAction("Mostrar Janela", self)
+        act_hud = QAction("Mini-HUD Flutuante", self)
+        act_start = QAction("Iniciar / Retomar", self)
+        act_pause = QAction("Pausar", self)
+        act_stop = QAction("Parar", self)
+        act_quit = QAction("Sair", self)
+
+        act_show.triggered.connect(self.restore_from_mini_hud)
+        act_hud.triggered.connect(self.open_mini_hud)
+        act_start.triggered.connect(self.start_automation)
+        act_pause.triggered.connect(self.toggle_pause)
+        act_stop.triggered.connect(self.stop_automation)
+        act_quit.triggered.connect(self._quit_application)
+
+        menu.addAction(act_show)
+        menu.addAction(act_hud)
+        menu.addSeparator()
+        menu.addAction(act_start)
+        menu.addAction(act_pause)
+        menu.addAction(act_stop)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+
+        self.tray_icon.setContextMenu(menu)
+        self.tray_icon.activated.connect(self._on_tray_activated)
+        self.tray_icon.show()
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.restore_from_mini_hud()
+
+    def minimize_to_tray(self):
+        if self.tray_icon:
+            self.hide()
+            self.tray_icon.showMessage(
+                "AutoClicker Pro",
+                "Aplicativo minimizado na bandeja do sistema.",
+                QSystemTrayIcon.MessageIcon.Information,
+                1800,
+            )
+
+    def open_mini_hud(self):
+        self.hide()
+        self.mini_hud.show()
+        self.mini_hud.raise_()
+
+    def restore_from_mini_hud(self):
+        self.mini_hud.hide()
+        self.showNormal()
+        self.activateWindow()
+        self.raise_()
+
+    def _quit_application(self):
+        self._force_quit = True
+        self.close()
+        QApplication.quit()
+
+    def open_hotkeys_dialog(self):
+        dlg = HotkeysDialog(self.hotkeys_config, self)
+        if dlg.exec():
+            self.apply_hotkeys_config(dlg.get_config())
+
+    def apply_hotkeys_config(self, cfg: dict):
+        """Applies custom global hotkeys and Hold-to-Click polling settings."""
+        self.hotkeys_config = {
+            "start": cfg.get("start", "F6"),
+            "pause": cfg.get("pause", "F7"),
+            "stop": cfg.get("stop", "F8"),
+            "hold_mode_enabled": bool(cfg.get("hold_mode_enabled", False)),
+            "hold_key": cfg.get("hold_key", "mouse_x1"),
+        }
+
+        bindings = {
+            "start": self.hotkeys_config["start"],
+            "pause": self.hotkeys_config["pause"],
+            "stop": self.hotkeys_config["stop"],
+        }
+        self._hotkey_ids = self.hotkey_listener.reconfigure_hotkeys(bindings)
+
+        self.btn_start.setText(f"Iniciar ({bindings['start']})")
+        self.btn_pause.setText(f"Pausar ({bindings['pause']})")
+        self.btn_stop.setText(f"Parar ({bindings['stop']})")
+
+        # Configure Hold-to-Click timer
+        self._hold_active = False
+        if self.hotkeys_config["hold_mode_enabled"]:
+            try:
+                self._hold_vk = resolve_hold_vk(self.hotkeys_config["hold_key"])
+                self._hold_timer.start()
+                self.log_panel.log('success', f"Modo Hold-to-Click ativo ({self.hotkeys_config['hold_key']}).")
+            except ValueError as e:
+                self._hold_vk = None
+                self._hold_timer.stop()
+                self.log_panel.log('warning', str(e))
+        else:
+            self._hold_vk = None
+            self._hold_timer.stop()
+
+        self.log_panel.log(
+            'success',
+            f"Atalhos: {bindings['start']} = Iniciar | {bindings['pause']} = Pausar | {bindings['stop']} = Parar"
+        )
+
+    def _poll_hold_key(self):
+        if self._hold_vk is None:
+            return
+        pressed = is_vk_pressed(self._hold_vk)
+        if pressed and not self._hold_active:
+            self._hold_active = True
+            if not self.executor.is_active:
+                self.start_automation()
+        elif not pressed and self._hold_active:
+            self._hold_active = False
+            if self.executor.is_active:
+                self.stop_automation()
 
     @pyqtSlot(int)
     def _on_hotkey_triggered(self, hotkey_id):
         """Callback when global hotkey is fired."""
-        if hotkey_id == self.hk_start_id:
+        if hotkey_id == self._hotkey_ids.get("start"):
             if not self.executor.is_active:
                 self.start_automation()
             elif self.executor.is_paused():
                 self.toggle_pause()
-        elif hotkey_id == self.hk_pause_id:
-            if self.executor.is_active and not self.executor.is_paused():
+        elif hotkey_id == self._hotkey_ids.get("pause"):
+            if self.executor.is_active:
                 self.toggle_pause()
-        elif hotkey_id == self.hk_stop_id:
+        elif hotkey_id == self._hotkey_ids.get("stop"):
             if self.executor.is_active:
                 self.stop_automation()
+
+    @pyqtSlot(int, int, float)
+    def _on_stats_updated(self, actions: int, cycles: int, elapsed: float):
+        mins, secs = divmod(int(elapsed), 60)
+        cps = (actions / elapsed) if elapsed > 0.05 else 0.0
+        self.lbl_stats_bar.setText(
+            f"Ações: {actions}  |  Ciclos: {cycles}  |  Tempo: {mins:02d}:{secs:02d}  |  CPS: {cps:.1f}"
+        )
+        self.mini_hud.update_stats(actions, cycles, elapsed)
 
     def get_full_config(self) -> dict:
         """Assembles the entire state of the GUI into a settings dictionary."""
@@ -409,7 +615,8 @@ class MainWindow(QMainWindow):
             'mouse_config': self.mouse_panel.get_config(),
             'key_config': self.key_panel.get_config(),
             'points_config': self.points_panel.get_config(),
-            'humanization_config': self.humanization_panel.get_config()
+            'humanization_config': self.humanization_panel.get_config(),
+            'hotkeys_config': dict(self.hotkeys_config)
         }
 
     def set_full_config(self, data: dict):
@@ -443,6 +650,8 @@ class MainWindow(QMainWindow):
                 self.points_panel.set_config(data['points_config'])
             if 'humanization_config' in data:
                 self.humanization_panel.set_config(data['humanization_config'])
+            if 'hotkeys_config' in data:
+                self.apply_hotkeys_config(data['hotkeys_config'])
             
             # Monitor
             monitor = data.get('monitor', 'all')
@@ -497,27 +706,30 @@ class MainWindow(QMainWindow):
             self.executor.stop()
 
     def _on_executor_status_changed(self, status):
-        """Updates GUI buttons and status label based on execution state."""
+        """Updates GUI buttons, Mini-HUD, and status label based on execution state."""
+        pause_hk = self.hotkeys_config.get("pause", "F7")
         if status == 'running':
             self.lbl_status.setText("Status: <font color='#a6e3a1'><b>EXECUTANDO</b></font>")
             self.btn_start.setEnabled(False)
             self.btn_pause.setEnabled(True)
-            self.btn_pause.setText("Pausar (F7)")
+            self.btn_pause.setText(f"Pausar ({pause_hk})")
             self.btn_stop.setEnabled(True)
             self._set_inputs_enabled(False)
         elif status == 'paused':
             self.lbl_status.setText("Status: <font color='#f9e2af'><b>PAUSADO</b></font>")
             self.btn_start.setEnabled(False)
             self.btn_pause.setEnabled(True)
-            self.btn_pause.setText("Retomar (F7)")
+            self.btn_pause.setText(f"Retomar ({pause_hk})")
             self.btn_stop.setEnabled(True)
         elif status == 'stopped':
             self.lbl_status.setText("Status: <font color='#f38ba8'><b>PARADO</b></font>")
             self.btn_start.setEnabled(True)
             self.btn_pause.setEnabled(False)
-            self.btn_pause.setText("Pausar (F7)")
+            self.btn_pause.setText(f"Pausar ({pause_hk})")
             self.btn_stop.setEnabled(False)
             self._set_inputs_enabled(True)
+
+        self.mini_hud.update_status(status)
 
     def _set_inputs_enabled(self, enabled: bool):
         """Locks/unlocks input controls during execution."""
@@ -528,23 +740,114 @@ class MainWindow(QMainWindow):
         self.spin_min.setEnabled(enabled)
         self.spin_max.setEnabled(enabled)
         self.spin_safety_limit.setEnabled(enabled)
-        self.btn_load_profile.setEnabled(enabled)
+        self.combo_profiles.setEnabled(enabled)
+        self.btn_new_profile.setEnabled(enabled)
+        self.btn_dup_profile.setEnabled(enabled)
+        self.btn_ren_profile.setEnabled(enabled)
+        self.btn_del_profile.setEnabled(enabled)
         self.btn_import_profile.setEnabled(enabled)
+        self.btn_hotkeys.setEnabled(enabled)
         self.combo_monitor.setEnabled(enabled)
 
-    # Profiles operations
+    # Named Profiles Manager
+    def _refresh_profiles_combo(self, select_name: str | None = None):
+        self._updating_profile_combo = True
+        try:
+            current = select_name or self.combo_profiles.currentText()
+            self.combo_profiles.clear()
+            for name in ProfileManager.list_profiles(self._profiles_dir):
+                self.combo_profiles.addItem(name)
+            if current:
+                idx = self.combo_profiles.findText(current)
+                if idx != -1:
+                    self.combo_profiles.setCurrentIndex(idx)
+        finally:
+            self._updating_profile_combo = False
+
+    def _load_selected_profile(self, index: int):
+        if self._updating_profile_combo or index < 0:
+            return
+        name = self.combo_profiles.itemText(index).strip()
+        if not name:
+            return
+        path = ProfileManager.get_profile_path(self._profiles_dir, name)
+        data = ProfileManager.load_profile(path)
+        if data:
+            self.set_full_config(data)
+
+    def create_new_profile(self):
+        name, ok = QInputDialog.getText(self, "Novo Perfil", "Nome do novo perfil:")
+        if not ok:
+            return
+        safe = ProfileManager.sanitize_name(name)
+        if not safe:
+            QMessageBox.warning(self, "Nome Inválido", "Digite um nome válido para o perfil.")
+            return
+        path = ProfileManager.get_profile_path(self._profiles_dir, safe)
+        if ProfileManager.save_profile(path, self.get_full_config()):
+            self._refresh_profiles_combo(select_name=safe)
+            self.log_panel.log('success', f"Perfil '{safe}' criado.")
+
+    def duplicate_current_profile(self):
+        curr = self.combo_profiles.currentText().strip()
+        if not curr:
+            self.create_new_profile()
+            return
+        new_name, ok = QInputDialog.getText(self, "Duplicar Perfil", "Nome da cópia:", text=f"{curr}_copia")
+        if not ok:
+            return
+        safe = ProfileManager.sanitize_name(new_name)
+        if not safe:
+            return
+        if ProfileManager.duplicate_profile(self._profiles_dir, curr, safe):
+            self._refresh_profiles_combo(select_name=safe)
+            self.log_panel.log('success', f"Perfil '{curr}' duplicado para '{safe}'.")
+        else:
+            QMessageBox.warning(self, "Erro", "Não foi possível duplicar (verifique se o nome já existe).")
+
+    def rename_current_profile(self):
+        curr = self.combo_profiles.currentText().strip()
+        if not curr:
+            return
+        new_name, ok = QInputDialog.getText(self, "Renomear Perfil", "Novo nome:", text=curr)
+        if not ok:
+            return
+        safe = ProfileManager.sanitize_name(new_name)
+        if not safe or safe == curr:
+            return
+        if ProfileManager.rename_profile(self._profiles_dir, curr, safe):
+            self._refresh_profiles_combo(select_name=safe)
+            self.log_panel.log('success', f"Perfil renomeado para '{safe}'.")
+        else:
+            QMessageBox.warning(self, "Erro", "Não foi possível renomear (verifique se o nome já existe).")
+
+    def delete_current_profile(self):
+        curr = self.combo_profiles.currentText().strip()
+        if not curr:
+            return
+        reply = QMessageBox.question(
+            self, "Excluir Perfil", f"Deseja realmente excluir o perfil '{curr}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            if ProfileManager.delete_profile(self._profiles_dir, curr):
+                self._refresh_profiles_combo()
+                self.log_panel.log('info', f"Perfil '{curr}' excluído.")
+
     def save_profile(self):
-        """Saves current GUI configuration as default.json locally."""
-        data = self.get_full_config()
-        filepath = os.path.join(os.getcwd(), "default_profile.json")
-        if ProfileManager.save_profile(filepath, data):
-            self.log_panel.log('success', f"Perfil padrão salvo em: {filepath}")
+        """Saves current GUI configuration to the active named profile (or creates 'Padrao')."""
+        curr = self.combo_profiles.currentText().strip()
+        if not curr:
+            curr = "Padrao"
+        path = ProfileManager.get_profile_path(self._profiles_dir, curr)
+        if ProfileManager.save_profile(path, self.get_full_config()):
+            self._refresh_profiles_combo(select_name=curr)
+            self.log_panel.log('success', f"Perfil '{curr}' salvo.")
 
     def load_profile(self):
-        """Loads default.json configuration."""
+        """Loads legacy default_profile.json configuration if present."""
         filepath = os.path.join(os.getcwd(), "default_profile.json")
         if not os.path.exists(filepath):
-            self.log_panel.log('warning', "Nenhum perfil padrão (default_profile.json) encontrado no diretório local.")
             return
         data = ProfileManager.load_profile(filepath)
         if data:
@@ -571,7 +874,12 @@ class MainWindow(QMainWindow):
                 self.set_full_config(data)
 
     def closeEvent(self, event):
-        """Ensure all threads and Windows API listener handles close cleanly."""
+        """Ensure all threads, overlays, timers, HUD, and tray handles close cleanly."""
+        self._hold_timer.stop()
         self.executor.stop()
         self.hotkey_listener.stop()
+        self.points_panel.hide_overlay()
+        self.mini_hud.close()
+        if self.tray_icon:
+            self.tray_icon.hide()
         event.accept()
