@@ -203,11 +203,33 @@ class WindowsInputSimulator:
         cls._send_input([inp])
 
     @classmethod
-    def click_mouse(cls, button: str, action: str, x: int = None, y: int = None):
+    def move_cursor_smooth(cls, target_x: int, target_y: int, duration_sec: float = 0.12, stop_event=None):
+        """Moves the cursor smoothly along a Bezier curve to (target_x, target_y)."""
+        from core.humanizer import generate_bezier_path
+
+        start_x, start_y = cls.get_cursor_position()
+        duration = max(0.01, float(duration_sec))
+        steps = max(5, min(40, int(duration / 0.008)))
+        path = generate_bezier_path(start_x, start_y, int(target_x), int(target_y), steps=steps)
+
+        step_sleep = duration / len(path)
+        for px, py in path:
+            if stop_event is not None and stop_event.is_set():
+                return
+            cls.set_cursor_position(px, py)
+            if stop_event is not None:
+                if stop_event.wait(step_sleep):
+                    return
+            else:
+                time.sleep(step_sleep)
+
+    @classmethod
+    def click_mouse(cls, button: str, action: str, x: int = None, y: int = None, hold_duration: float = 0.0):
         """
         Simulates a mouse click.
         button: 'left', 'right', 'middle', 'x1', 'x2'
         action: 'click', 'double_click', 'press', 'release'
+        hold_duration: optional seconds to hold the button between down and up (humanization).
         """
         # Map button to flags
         down_flag = 0
@@ -282,26 +304,43 @@ class WindowsInputSimulator:
         elif act == 'click':
             mi_down = MOUSEINPUT(dx=0, dy=0, mouseData=data, dwFlags=down_flag, time=0, dwExtraInfo=None)
             mi_up = MOUSEINPUT(dx=0, dy=0, mouseData=data, dwFlags=up_flag, time=0, dwExtraInfo=None)
-            inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
-            inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up)))
-            cls._send_input(inputs_list)
+            if hold_duration and hold_duration > 0:
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
+                cls._send_input(inputs_list)
+                time.sleep(hold_duration)
+                cls._send_input([INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up))])
+            else:
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up)))
+                cls._send_input(inputs_list)
         elif act == 'double_click':
             mi_down = MOUSEINPUT(dx=0, dy=0, mouseData=data, dwFlags=down_flag, time=0, dwExtraInfo=None)
             mi_up = MOUSEINPUT(dx=0, dy=0, mouseData=data, dwFlags=up_flag, time=0, dwExtraInfo=None)
-            
+
             # Send first click
-            inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
-            inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up)))
-            cls._send_input(inputs_list)
-            
+            if hold_duration and hold_duration > 0:
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
+                cls._send_input(inputs_list)
+                time.sleep(hold_duration)
+                cls._send_input([INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up))])
+            else:
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)))
+                inputs_list.append(INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up)))
+                cls._send_input(inputs_list)
+
             time.sleep(0.05)
-            
+
             # Send second click
-            inputs_list2 = [
-                INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)),
-                INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up))
-            ]
-            cls._send_input(inputs_list2)
+            if hold_duration and hold_duration > 0:
+                cls._send_input([INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down))])
+                time.sleep(hold_duration)
+                cls._send_input([INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up))])
+            else:
+                inputs_list2 = [
+                    INPUT(type=INPUT_MOUSE, ii=U(mi=mi_down)),
+                    INPUT(type=INPUT_MOUSE, ii=U(mi=mi_up))
+                ]
+                cls._send_input(inputs_list2)
 
     @classmethod
     def key_event(cls, vk_code: int, flags: int = 0):

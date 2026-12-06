@@ -3,6 +3,8 @@ import time
 import threading
 from PyQt6.QtCore import QThread, pyqtSignal
 from core.input_simulator import WindowsInputSimulator
+from core.humanizer import apply_coordinate_jitter, apply_delay_jitter, random_hold_duration
+from core.window_utils import is_target_window_focused, get_pixel_rgb, color_matches
 
 class AutoClickerExecutor(QThread):
     """
@@ -23,6 +25,8 @@ class AutoClickerExecutor(QThread):
         self._pause_event.set()  # Not paused initially
         
         self.is_active = False
+        self._waiting_for_focus = False
+        self._waiting_for_pixel = False
 
     def configure(self, settings: dict):
         """Loads execution configuration settings."""
@@ -59,6 +63,8 @@ class AutoClickerExecutor(QThread):
     def run(self):
         self._stop_event.clear()
         self._pause_event.set()
+        self._waiting_for_focus = False
+        self._waiting_for_pixel = False
         self.is_active = True
         self.status_changed.emit('running')
         
@@ -143,6 +149,92 @@ class AutoClickerExecutor(QThread):
         ry = max(y_min, min(y, y_max))
         return rx, ry
 
+    def _get_humanization_cfg(self) -> dict:
+        return self.settings.get('humanization_config', {})
+
+    def _get_hold_duration(self, is_mouse: bool = False) -> float:
+        hum = self._get_humanization_cfg()
+        if hum.get('hold_time_enabled', False):
+            return random_hold_duration(
+                hum.get('hold_min_ms', 35),
+                hum.get('hold_max_ms', 95)
+            )
+        return 0.0 if is_mouse else 0.02
+
+    def _apply_delay_humanization(self, delay_sec: float, min_safety: float) -> float:
+        hum = self._get_humanization_cfg()
+        if hum.get('delay_jitter_enabled', False):
+            pct = float(hum.get('delay_jitter_pct', 15))
+            delay_sec = apply_delay_jitter(delay_sec, pct)
+        return max(delay_sec, min_safety)
+
+    def _prepare_click_target(self, x: int | None, y: int | None) -> tuple[int | None, int | None]:
+        """Applies optional coordinate jitter, monitor clamping, and smooth Bezier movement."""
+        hum = self._get_humanization_cfg()
+        jitter_enabled = hum.get('jitter_enabled', False)
+        jitter_radius = int(hum.get('jitter_radius', 5))
+
+        if jitter_enabled and jitter_radius > 0:
+            if x is None or y is None:
+                x, y = WindowsInputSimulator.get_cursor_position()
+            x, y = apply_coordinate_jitter(x, y, jitter_radius)
+            x, y = self._restrict_to_monitor(x, y)
+
+        if hum.get('smooth_move_enabled', False) and x is not None and y is not None:
+            base_sec = max(10, int(hum.get('smooth_move_ms', 120))) / 1000.0
+            move_sec = apply_delay_jitter(base_sec, 20.0)
+            WindowsInputSimulator.move_cursor_smooth(x, y, duration_sec=move_sec, stop_event=self._stop_event)
+
+        return x, y
+
+    def _check_conditions_ready(self) -> bool:
+        """
+        Checks Target Window Focus and Pixel Color Trigger conditions.
+        Returns True if the action is allowed to run, False if it should wait and retry.
+        """
+        hum = self._get_humanization_cfg()
+
+        # 1. Target application focus check
+        if hum.get('target_app_enabled', False):
+            target_app = (hum.get('target_app') or '').strip()
+            if target_app and not is_target_window_focused(target_app):
+                if not self._waiting_for_focus:
+                    self._waiting_for_focus = True
+                    self.log_message.emit('warning', f"Aguardando foco no aplicativo alvo: {target_app}")
+                self._sleep_interruptible(0.15)
+                return False
+            elif self._waiting_for_focus:
+                self._waiting_for_focus = False
+                self.log_message.emit('info', f"Foco retomado em: {target_app}")
+
+        # 2. Visual pixel color trigger check
+        if hum.get('pixel_trigger_enabled', False):
+            px = int(hum.get('pixel_x', 0))
+            py = int(hum.get('pixel_y', 0))
+            target_rgb = tuple(hum.get('pixel_rgb', [255, 255, 255]))
+            tolerance = int(hum.get('pixel_tolerance', 15))
+            pixel_mode = hum.get('pixel_mode', 'match')  # 'match' or 'change'
+
+            try:
+                curr_rgb = get_pixel_rgb(px, py)
+                matched = color_matches(curr_rgb, target_rgb, tolerance)
+                condition_ok = matched if pixel_mode == 'match' else (not matched)
+                if not condition_ok:
+                    if not self._waiting_for_pixel:
+                        self._waiting_for_pixel = True
+                        self.log_message.emit('info', f"Aguardando gatilho visual no pixel ({px}, {py})...")
+                    self._sleep_interruptible(0.10)
+                    return False
+                elif self._waiting_for_pixel:
+                    self._waiting_for_pixel = False
+                    self.log_message.emit('info', f"Gatilho visual acionado em ({px}, {py}).")
+            except Exception as e:
+                self.log_message.emit('warning', f"Falha ao ler pixel ({px}, {py}): {str(e)}")
+                self._sleep_interruptible(0.20)
+                return False
+
+        return True
+
     def _run_mouse_loop(self):
         mouse_cfg = self.settings.get('mouse_config', {})
         button = mouse_cfg.get('button', 'left')
@@ -153,9 +245,10 @@ class AutoClickerExecutor(QThread):
         min_safety = self._get_safety_limit_sec()
 
         while not self._stop_event.is_set():
-            # Check pause state
             if self._wait_if_paused():
                 break
+            if not self._check_conditions_ready():
+                continue
 
             # Get target position
             x, y = None, None
@@ -168,15 +261,20 @@ class AutoClickerExecutor(QThread):
                 if rx != cx or ry != cy:
                     x, y = rx, ry
 
+            x, y = self._prepare_click_target(x, y)
+            if self._stop_event.is_set():
+                break
+
             # Execute mouse action
             try:
-                WindowsInputSimulator.click_mouse(button, action, x, y)
+                hold = self._get_hold_duration(is_mouse=True)
+                WindowsInputSimulator.click_mouse(button, action, x, y, hold_duration=hold)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique: {str(e)}")
                 break
 
             # Calculate and execute delay
-            delay = max(self._get_interval(), min_safety)
+            delay = self._apply_delay_humanization(self._get_interval(), min_safety)
             if self._sleep_interruptible(delay):
                 break
 
@@ -194,11 +292,13 @@ class AutoClickerExecutor(QThread):
         while not self._stop_event.is_set():
             if self._wait_if_paused():
                 break
+            if not self._check_conditions_ready():
+                continue
 
             try:
                 if action_type == 'tap':
                     for key in keys_input:
-                        WindowsInputSimulator.tap_key(key)
+                        WindowsInputSimulator.tap_key(key, duration=self._get_hold_duration(is_mouse=False))
                 elif action_type == 'press':
                     for key in keys_input:
                         WindowsInputSimulator.press_key(key)
@@ -206,23 +306,26 @@ class AutoClickerExecutor(QThread):
                     for key in keys_input:
                         WindowsInputSimulator.release_key(key)
                 elif action_type == 'combination':
-                    WindowsInputSimulator.send_combination(keys_input)
+                    WindowsInputSimulator.send_combination(keys_input, tap_duration=self._get_hold_duration(is_mouse=False))
                 elif action_type == 'sequence':
                     # Format of keys_input for sequence: [{"key": "ctrl+c", "delay": 500}, ...]
                     for step in keys_input:
                         if self._stop_event.is_set() or self._wait_if_paused():
                             break
+                        if not self._check_conditions_ready():
+                            break
                         key = step.get('key', '').strip()
                         delay_ms = float(step.get('delay', 100))
+                        hold = self._get_hold_duration(is_mouse=False)
 
                         if '+' in key:
                             combo_keys = [k.strip() for k in key.split('+') if k.strip()]
                             if combo_keys:
-                                WindowsInputSimulator.send_combination(combo_keys)
+                                WindowsInputSimulator.send_combination(combo_keys, tap_duration=hold)
                         elif key:
-                            WindowsInputSimulator.tap_key(key)
+                            WindowsInputSimulator.tap_key(key, duration=hold)
 
-                        step_delay = max(delay_ms / 1000.0, min_safety)
+                        step_delay = self._apply_delay_humanization(delay_ms / 1000.0, min_safety)
                         if self._sleep_interruptible(step_delay):
                             break
             except Exception as e:
@@ -230,7 +333,7 @@ class AutoClickerExecutor(QThread):
                 break
 
             # Normal interval delay for the loop
-            delay = max(self._get_interval(), min_safety)
+            delay = self._apply_delay_humanization(self._get_interval(), min_safety)
             if self._sleep_interruptible(delay):
                 break
 
@@ -250,12 +353,18 @@ class AutoClickerExecutor(QThread):
         while not self._stop_event.is_set():
             if self._wait_if_paused():
                 break
+            if not self._check_conditions_ready():
+                continue
 
             # Current point details
             pt = points[point_index]
             x = pt.get('x', 0)
             y = pt.get('y', 0)
             x, y = self._restrict_to_monitor(x, y)
+            x, y = self._prepare_click_target(x, y)
+            if self._stop_event.is_set():
+                break
+
             button = pt.get('button', 'left')
             action = pt.get('action', 'click')
             
@@ -269,10 +378,11 @@ class AutoClickerExecutor(QThread):
             else: # 'ms'
                 pt_delay = pt_delay_val * 0.001
 
-            pt_delay = max(pt_delay, min_safety)
+            pt_delay = self._apply_delay_humanization(pt_delay, min_safety)
 
             try:
-                WindowsInputSimulator.click_mouse(button, action, x, y)
+                hold = self._get_hold_duration(is_mouse=True)
+                WindowsInputSimulator.click_mouse(button, action, x, y, hold_duration=hold)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique do ponto: {str(e)}")
                 break

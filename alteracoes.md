@@ -1,5 +1,13 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.3.0 — Fase 2: Humanização & Anti-Detecção)
+- [x] Dispersão de coordenadas (Jitter gaussiano configurável em `± px`).
+- [x] Movimento suave do cursor em curva Bézier quadrática com variação de velocidade.
+- [x] Duração aleatória de clique e tecla (*Hold Time* configurável em `ms`).
+- [x] Variação aleatória nos atrasos (`± %`) aplicada em todos os modos, incluindo pontos e sequências.
+- [x] Vínculo de perfil com aplicativo/janela alvo (pausa automática ao perder o foco no `Alt+Tab`).
+- [x] Gatilho visual por cor de pixel (captura de pixel e cor na tela, tolerância RGB, modos coincidir/mudar).
+
 ## Concluído (v1.2.3 — Fase 1: Estabilidade)
 - [x] Combinações de teclas (`ctrl+c`, etc.) corrigidas no modo Sequência de Teclado.
 - [x] Corrigido mapeamento de `caps_lock` (`0x14`).

@@ -22,6 +22,7 @@ from core.profile_manager import ProfileManager
 from gui.widgets.mouse_panel import MousePanel
 from gui.widgets.key_panel import KeyPanel
 from gui.widgets.points_panel import PointsPanel
+from gui.widgets.humanization_panel import HumanizationPanel
 from gui.widgets.log_panel import LogPanel
 from gui.styles import DARK_THEME_QSS
 
@@ -43,6 +44,7 @@ class MainWindow(QMainWindow):
         # Core components
         self.executor = AutoClickerExecutor(self)
         self.hotkey_listener = GlobalHotkeyListener(self)
+        self._last_exec_mode = 'mouse'
 
         self.init_ui()
         self.setup_hotkeys()
@@ -158,7 +160,7 @@ class MainWindow(QMainWindow):
         self.combo_tips = QComboBox(self)
         self.combo_tips.setView(QListView())
         self.combo_tips.setItemDelegate(QStyledItemDelegate())
-        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Atalhos Globais"])
+        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Humanização", "Atalhos Globais"])
 
         self.lbl_tip_desc = QLabel(self)
         self.lbl_tip_desc.setWordWrap(True)
@@ -173,7 +175,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.2.3", self)
+        lbl_version = QLabel("Versão: 1.3.0", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -284,10 +286,13 @@ class MainWindow(QMainWindow):
         self.mouse_panel = MousePanel(self)
         self.key_panel = KeyPanel(self)
         self.points_panel = PointsPanel(self)
+        self.humanization_panel = HumanizationPanel(self)
 
         self.tabs.addTab(self.mouse_panel, "Mouse")
         self.tabs.addTab(self.key_panel, "Teclado")
         self.tabs.addTab(self.points_panel, "Múltiplos Pontos")
+        self.tabs.addTab(self.humanization_panel, "Humanização")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         
         top_layout.addWidget(self.tabs)
         self.right_splitter.addWidget(top_container)
@@ -335,12 +340,18 @@ class MainWindow(QMainWindow):
         self.lbl_unit_min.setText(unit)
         self.lbl_unit_max.setText(unit)
 
+    def _on_tab_changed(self, index: int):
+        mode_map = {0: 'mouse', 1: 'keyboard', 2: 'points'}
+        if index in mode_map:
+            self._last_exec_mode = mode_map[index]
+
     def _on_tip_topic_changed(self, index):
         explanations = {
             0: "<b>Mouse:</b> Automatiza cliques (simples/duplos) na posição atual ou em coordenadas fixas capturadas.",
             1: "<b>Teclado:</b> Simula teclas simples, combinações (ex: Ctrl+C) ou sequências com atrasos locais.",
             2: "<b>Múltiplos Pontos:</b> Sequência de cliques em locais diferentes. Ignora o atraso global e usa tempos locais.",
-            3: "<b>Atalhos Globais:</b> Teclas rápidas de controle:<br>• <b>F6:</b> Iniciar/Retomar<br>• <b>F7:</b> Pausar<br>• <b>F8:</b> Parar"
+            3: "<b>Humanização:</b> Jitter de coordenadas, movimento suave, duração aleatória, foco por aplicativo e gatilho de pixel.",
+            4: "<b>Atalhos Globais:</b> Teclas rápidas de controle:<br>• <b>F6:</b> Iniciar/Retomar<br>• <b>F7:</b> Pausar<br>• <b>F8:</b> Parar"
         }
         self.lbl_tip_desc.setText(explanations.get(index, ""))
 
@@ -386,10 +397,10 @@ class MainWindow(QMainWindow):
             'safety_limit_ms': self.spin_safety_limit.value()
         }
 
-        # Active mode
+        # Active mode (falls back to last execution tab when user is on Humanização tab)
         tab_idx = self.tabs.currentIndex()
         mode_map = {0: 'mouse', 1: 'keyboard', 2: 'points'}
-        mode = mode_map[tab_idx]
+        mode = mode_map.get(tab_idx, self._last_exec_mode)
 
         return {
             'mode': mode,
@@ -397,7 +408,8 @@ class MainWindow(QMainWindow):
             'time_config': time_cfg,
             'mouse_config': self.mouse_panel.get_config(),
             'key_config': self.key_panel.get_config(),
-            'points_config': self.points_panel.get_config()
+            'points_config': self.points_panel.get_config(),
+            'humanization_config': self.humanization_panel.get_config()
         }
 
     def set_full_config(self, data: dict):
@@ -429,6 +441,8 @@ class MainWindow(QMainWindow):
                 self.key_panel.set_config(data['key_config'])
             if 'points_config' in data:
                 self.points_panel.set_config(data['points_config'])
+            if 'humanization_config' in data:
+                self.humanization_panel.set_config(data['humanization_config'])
             
             # Monitor
             monitor = data.get('monitor', 'all')

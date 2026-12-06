@@ -25,7 +25,7 @@ class LogPanel(QWidget):
         header_layout = QHBoxLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.btn_toggle = QPushButton("▶ Log de Eventos (Oculto)", self)
+        self.btn_toggle = QPushButton("▶ Log de Eventos", self)
         self.btn_toggle.setFlat(True)
         self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.setStyleSheet(
@@ -71,7 +71,7 @@ class LogPanel(QWidget):
             self.setMinimumHeight(110)
             self.setMaximumHeight(16777215)
         else:
-            self.btn_toggle.setText("▶ Log de Eventos (Oculto)")
+            self.btn_toggle.setText("▶ Log de Eventos")
             self.setMinimumHeight(34)
             self.setMaximumHeight(34)
 
