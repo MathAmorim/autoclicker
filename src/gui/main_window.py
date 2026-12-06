@@ -18,11 +18,13 @@ def get_asset_path(relative_path: str) -> str:
 
 from core.executor import AutoClickerExecutor
 from core.hotkey_listener import GlobalHotkeyListener, resolve_hold_vk, is_vk_pressed
+from core.macro_runner import MacroRunner
 from core.profile_manager import ProfileManager
 from gui.widgets.mouse_panel import MousePanel
 from gui.widgets.key_panel import KeyPanel
 from gui.widgets.points_panel import PointsPanel
 from gui.widgets.humanization_panel import HumanizationPanel
+from gui.widgets.macro_panel import MacroPanel
 from gui.widgets.log_panel import LogPanel
 from gui.widgets.mini_hud import MiniHudWindow
 from gui.widgets.hotkeys_dialog import HotkeysDialog
@@ -46,12 +48,13 @@ class MainWindow(QMainWindow):
         # Core components
         self.executor = AutoClickerExecutor(self)
         self.hotkey_listener = GlobalHotkeyListener(self)
+        self.macro_runner = MacroRunner(self)
         self._last_exec_mode = 'mouse'
         self._profiles_dir = os.path.join(os.getcwd(), "profiles")
         self._updating_profile_combo = False
         self._force_quit = False
 
-        # Configurable hotkeys + Hold-to-Click state
+        # Configurable hotkeys + Hold-to-Click + Macro triggers state
         self.hotkeys_config = {
             "start": "F6",
             "pause": "F7",
@@ -60,12 +63,19 @@ class MainWindow(QMainWindow):
             "hold_key": "mouse_x1",
         }
         self._hotkey_ids = {}
+        self._macro_hotkey_map: dict[int, dict] = {}
+        self._polled_macros: list[dict] = []
+        self._polled_macro_pressed: dict[str, bool] = {}
         self._hold_vk: int | None = None
         self._hold_active = False
 
         self._hold_timer = QTimer(self)
         self._hold_timer.setInterval(30)
         self._hold_timer.timeout.connect(self._poll_hold_key)
+
+        self._macro_poll_timer = QTimer(self)
+        self._macro_poll_timer.setInterval(30)
+        self._macro_poll_timer.timeout.connect(self._poll_macro_triggers)
 
         self.mini_hud = MiniHudWindow()
         self.mini_hud.start_clicked.connect(self.start_automation)
@@ -79,10 +89,11 @@ class MainWindow(QMainWindow):
         self.hotkey_listener.registration_failed.connect(lambda msg: self.log_panel.log('warning', msg))
         self.apply_hotkeys_config(self.hotkeys_config)
 
-        # Connect executor signals
+        # Connect executor and macro runner signals
         self.executor.log_message.connect(self.log_panel.log)
         self.executor.status_changed.connect(self._on_executor_status_changed)
         self.executor.stats_updated.connect(self._on_stats_updated)
+        self.macro_runner.log_message.connect(self.log_panel.log)
 
         # Populate named profiles (or auto-load legacy default_profile.json)
         self._refresh_profiles_combo()
@@ -233,7 +244,7 @@ class MainWindow(QMainWindow):
         self.combo_tips = QComboBox(self)
         self.combo_tips.setView(QListView())
         self.combo_tips.setItemDelegate(QStyledItemDelegate())
-        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Humanização", "Atalhos Globais"])
+        self.combo_tips.addItems(["Mouse", "Teclado", "Múltiplos Pontos", "Humanização", "Macros", "Atalhos Globais"])
 
         self.lbl_tip_desc = QLabel(self)
         self.lbl_tip_desc.setWordWrap(True)
@@ -248,7 +259,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.4.2", self)
+        lbl_version = QLabel("Versão: 1.5.0", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -359,12 +370,16 @@ class MainWindow(QMainWindow):
         self.key_panel = KeyPanel(self)
         self.points_panel = PointsPanel(self)
         self.humanization_panel = HumanizationPanel(self)
+        self.macro_panel = MacroPanel(self)
 
         self.tabs.addTab(self.mouse_panel, "Mouse")
         self.tabs.addTab(self.key_panel, "Teclado")
         self.tabs.addTab(self.points_panel, "Múltiplos Pontos")
         self.tabs.addTab(self.humanization_panel, "Humanização")
+        self.tabs.addTab(self.macro_panel, "Macros")
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.macro_panel.macros_changed.connect(self._sync_macro_hotkeys)
+        self.macro_panel.test_macro_requested.connect(self._on_test_macro)
         
         top_layout.addWidget(self.tabs)
 
@@ -443,7 +458,8 @@ class MainWindow(QMainWindow):
             1: "<b>Teclado:</b> Simula teclas simples, combinações (ex: Ctrl+C) ou sequências com atrasos locais.",
             2: "<b>Múltiplos Pontos:</b> Sequência de cliques em locais diferentes. Ignora o atraso global e usa tempos locais.",
             3: "<b>Humanização:</b> Jitter de coordenadas, movimento suave, duração aleatória, foco por aplicativo e gatilho de pixel.",
-            4: "<b>Atalhos Globais:</b> Teclas rápidas de controle:<br>• <b>F6:</b> Iniciar/Retomar<br>• <b>F7:</b> Pausar<br>• <b>F8:</b> Parar"
+            4: "<b>Macros:</b> Salve sequências de teclas com atrasos individuais (ms/s/min), anti-detecção e hotkey dedicada.",
+            5: "<b>Atalhos Globais:</b> Teclas rápidas de controle:<br>• <b>F6:</b> Iniciar/Retomar<br>• <b>F7:</b> Pausar<br>• <b>F8:</b> Parar"
         }
         self.lbl_tip_desc.setText(explanations.get(index, ""))
 
@@ -536,7 +552,44 @@ class MainWindow(QMainWindow):
             "pause": self.hotkeys_config["pause"],
             "stop": self.hotkeys_config["stop"],
         }
+
+        # Collect active macros for global hotkey registration or polling
+        self._macro_hotkey_map.clear()
+        self._polled_macros.clear()
+        self._polled_macro_pressed.clear()
+        macros_by_key: dict[str, dict] = {}
+
+        if hasattr(self, "macro_panel"):
+            m_cfg = self.macro_panel.get_config()
+            if m_cfg.get("enabled", False):
+                for idx, m in enumerate(m_cfg.get("macros", [])):
+                    if not m.get("enabled", True):
+                        continue
+                    hk = (m.get("hotkey") or "").strip()
+                    if not hk:
+                        continue
+                    is_mouse_btn = hk.lower() in ("mouse_x1", "mouse_x2", "mouse_middle")
+                    if m.get("trigger_mode") == "hold" or is_mouse_btn:
+                        try:
+                            vk = resolve_hold_vk(hk)
+                            self._polled_macros.append({"macro": m, "vk": vk})
+                        except ValueError:
+                            pass
+                    else:
+                        bkey = f"macro:{idx}"
+                        bindings[bkey] = hk
+                        macros_by_key[bkey] = m
+
         self._hotkey_ids = self.hotkey_listener.reconfigure_hotkeys(bindings)
+        for bkey, m in macros_by_key.items():
+            h_id = self._hotkey_ids.get(bkey)
+            if h_id is not None:
+                self._macro_hotkey_map[h_id] = m
+
+        if self._polled_macros:
+            self._macro_poll_timer.start()
+        else:
+            self._macro_poll_timer.stop()
 
         self.btn_start.setText(f"Iniciar ({bindings['start']})")
         self.btn_pause.setText(f"Pausar ({bindings['pause']})")
@@ -575,6 +628,50 @@ class MainWindow(QMainWindow):
             if self.executor.is_active:
                 self.stop_automation()
 
+    def _sync_macro_hotkeys(self):
+        """Re-registers hotkeys whenever macros or their enabled toggle change."""
+        self.apply_hotkeys_config(self.hotkeys_config)
+
+    def _get_macro_target_app(self) -> str:
+        hcfg = self.humanization_panel.get_config()
+        if hcfg.get("target_app_enabled"):
+            return (hcfg.get("target_app") or "").strip()
+        return ""
+
+    def _on_test_macro(self, macro: dict):
+        self.log_panel.log('info', f"Testando macro '{macro.get('name', 'Macro')}'...")
+        self.macro_runner.trigger_macro(
+            macro,
+            safety_limit_ms=self.spin_safety_limit.value(),
+            target_app="",
+        )
+
+    def _poll_macro_triggers(self):
+        if not self._polled_macros:
+            return
+        safety = self.spin_safety_limit.value()
+        target_app = self._get_macro_target_app()
+        for entry in self._polled_macros:
+            m = entry["macro"]
+            vk = entry["vk"]
+            name = m.get("name", "Macro")
+            pressed = is_vk_pressed(vk)
+            was_pressed = self._polled_macro_pressed.get(name, False)
+
+            if pressed and not was_pressed:
+                self._polled_macro_pressed[name] = True
+                repeat_fn = (lambda v=vk: is_vk_pressed(v)) if m.get("trigger_mode") == "hold" else None
+                self.macro_runner.trigger_macro(
+                    m,
+                    safety_limit_ms=safety,
+                    target_app=target_app,
+                    repeat_while_fn=repeat_fn,
+                )
+            elif not pressed and was_pressed:
+                self._polled_macro_pressed[name] = False
+                if m.get("trigger_mode") == "hold":
+                    self.macro_runner.stop_macro(name)
+
     @pyqtSlot(int)
     def _on_hotkey_triggered(self, hotkey_id):
         """Callback when global hotkey is fired."""
@@ -589,6 +686,14 @@ class MainWindow(QMainWindow):
         elif hotkey_id == self._hotkey_ids.get("stop"):
             if self.executor.is_active:
                 self.stop_automation()
+            self.macro_runner.stop_all()
+        elif hotkey_id in self._macro_hotkey_map:
+            macro = self._macro_hotkey_map[hotkey_id]
+            self.macro_runner.trigger_macro(
+                macro,
+                safety_limit_ms=self.spin_safety_limit.value(),
+                target_app=self._get_macro_target_app(),
+            )
 
     @pyqtSlot(int, int, float)
     def _on_stats_updated(self, actions: int, cycles: int, elapsed: float):
@@ -624,6 +729,7 @@ class MainWindow(QMainWindow):
             'key_config': self.key_panel.get_config(),
             'points_config': self.points_panel.get_config(),
             'humanization_config': self.humanization_panel.get_config(),
+            'macros_config': self.macro_panel.get_config(),
             'hotkeys_config': dict(self.hotkeys_config)
         }
 
@@ -658,6 +764,8 @@ class MainWindow(QMainWindow):
                 self.points_panel.set_config(data['points_config'])
             if 'humanization_config' in data:
                 self.humanization_panel.set_config(data['humanization_config'])
+            if 'macros_config' in data:
+                self.macro_panel.set_config(data['macros_config'])
             if 'hotkeys_config' in data:
                 self.apply_hotkeys_config(data['hotkeys_config'])
             
@@ -882,8 +990,10 @@ class MainWindow(QMainWindow):
                 self.set_full_config(data)
 
     def closeEvent(self, event):
-        """Ensure all threads, overlays, timers, HUD, and tray handles close cleanly."""
+        """Ensure all threads, overlays, timers, macros, HUD, and tray handles close cleanly."""
         self._hold_timer.stop()
+        self._macro_poll_timer.stop()
+        self.macro_runner.stop_all()
         self.executor.stop()
         self.hotkey_listener.stop()
         self.points_panel.hide_overlay()

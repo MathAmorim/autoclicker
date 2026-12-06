@@ -1,5 +1,11 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.5.0 — Fase 4: Macros por Hotkey com Anti-Detecção)
+- [x] Sistema completo de **Macros de Teclado por Hotkey** (aba **Macros**) salvo dentro dos perfis JSON.
+- [x] Atraso individual configurável por tecla com unidade (**`ms`**, **`s`**, **`min`**) e suporte a combinações (`ctrl+e`, etc.).
+- [x] **Anti-Detecção na lista de teclas:** variação aleatória (`±%`) nos atrasos entre teclas e *hold time* aleatório por tecla.
+- [x] Disparo global em modo **Uma vez por acionamento** ou **Repetir enquanto segurar** (incluindo botões extras do mouse `mouse_x1`/`mouse_x2`).
+
 ## Concluído (v1.4.2 — Hotfix Abertura Maximizada e Scrollbar)
 - [x] Aplicativo inicia maximizado (`showMaximized()`) e restaura maximizado ao voltar do Mini-HUD/Bandeja.
 - [x] Largura da barra lateral ajustada para `240px` com margem direita de `14px` para a scrollbar nunca sobrepor os botões.
