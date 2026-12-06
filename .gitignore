@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+
+# PyInstaller / Build / Distribution
+build/
+dist/
+*.manifest
+
+# Logs and local user profiles
+*.log
+default_profile.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
