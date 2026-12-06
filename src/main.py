@@ -13,7 +13,7 @@ def main():
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
     app.setApplicationName("AutoClicker Pro")
-    app.setApplicationVersion("1.6.0")
+    app.setApplicationVersion("1.6.1")
 
     # Instantiate main window maximized
     window = MainWindow()

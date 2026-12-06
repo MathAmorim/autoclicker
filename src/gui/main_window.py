@@ -259,7 +259,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.6.0", self)
+        lbl_version = QLabel("Versão: 1.6.1", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -631,6 +631,12 @@ class MainWindow(QMainWindow):
     def _sync_macro_hotkeys(self):
         """Re-registers hotkeys whenever macros or their enabled toggle change."""
         self.apply_hotkeys_config(self.hotkeys_config)
+        m_cfg = self.macro_panel.get_config()
+        if m_cfg.get("enabled", False):
+            active_count = len(self._macro_hotkey_map) + len(self._polled_macros)
+            self.log_panel.log('success', f"Escuta de Macros ativada ({active_count} macro(s) ativa(s)).")
+        else:
+            self.log_panel.log('info', "Escuta de Macros desativada.")
 
     def _get_macro_target_app(self) -> str:
         hcfg = self.humanization_panel.get_config()
