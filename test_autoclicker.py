@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 import shutil
@@ -13,6 +14,13 @@ if SRC_DIR not in sys.path:
 from core.input_simulator import get_vk_code, get_scan_code, WindowsInputSimulator
 from core.profile_manager import ProfileManager
 from core.executor import AutoClickerExecutor
+from core.humanizer import (
+    apply_coordinate_jitter,
+    generate_bezier_path,
+    random_hold_duration,
+    apply_delay_jitter,
+)
+from core.window_utils import color_matches, is_target_window_focused
 
 
 class TestAutoClickerCore(unittest.TestCase):
@@ -139,9 +147,9 @@ class TestAutoClickerCore(unittest.TestCase):
         with patch.object(executor, "_sleep_interruptible", side_effect=fake_sleep):
             executor._run_keyboard_loop()
 
-        mock_combo.assert_any_call(["ctrl", "c"])
-        mock_tap.assert_called_once_with("enter")
-        mock_combo.assert_any_call(["ctrl", "shift", "v"])
+        mock_combo.assert_any_call(["ctrl", "c"], tap_duration=0.02)
+        mock_tap.assert_called_once_with("enter", duration=0.02)
+        mock_combo.assert_any_call(["ctrl", "shift", "v"], tap_duration=0.02)
         self.assertEqual(mock_combo.call_count, 2)
 
     @patch.object(WindowsInputSimulator, "click_mouse")
@@ -169,10 +177,75 @@ class TestAutoClickerCore(unittest.TestCase):
             executor._run_points_loop()
 
         self.assertEqual(mock_click.call_count, 2)
-        mock_click.assert_any_call("left", "click", -100, 200)
-        mock_click.assert_any_call("right", "double_click", 300, 400)
+        mock_click.assert_any_call("left", "click", -100, 200, hold_duration=0.0)
+        mock_click.assert_any_call("right", "double_click", 300, 400, hold_duration=0.0)
         self.assertAlmostEqual(recorded_sleeps[0], 0.02)  # clamped up to safety_limit_ms=20ms
         self.assertAlmostEqual(recorded_sleeps[1], 0.05)
+
+    def test_humanizer_jitter_and_bezier(self):
+        """Validates coordinate jitter stays within radius and Bezier path ends at exact target."""
+        for _ in range(50):
+            jx, jy = apply_coordinate_jitter(100, 200, 10)
+            self.assertLessEqual(math.hypot(jx - 100, jy - 200), 10.5)
+
+        self.assertEqual(apply_coordinate_jitter(100, 200, 0), (100, 200))
+
+        path = generate_bezier_path(0, 0, 500, 300, steps=15)
+        self.assertEqual(len(path), 15)
+        self.assertEqual(path[-1], (500, 300))
+
+        hold = random_hold_duration(35, 95)
+        self.assertGreaterEqual(hold, 0.035)
+        self.assertLessEqual(hold, 0.095)
+
+        jittered = apply_delay_jitter(1.0, 20.0)
+        self.assertGreaterEqual(jittered, 0.8)
+        self.assertLessEqual(jittered, 1.2)
+
+    def test_window_utils_color_and_focus(self):
+        """Validates RGB tolerance matching and foreground window matching."""
+        self.assertTrue(color_matches((100, 150, 200), (110, 145, 205), tolerance=15))
+        self.assertFalse(color_matches((100, 150, 200), (120, 150, 200), tolerance=15))
+
+        with patch("core.window_utils.get_foreground_window_info", return_value={
+            "hwnd": 123, "title": "Sem título - Bloco de Notas", "process_name": "notepad.exe"
+        }):
+            self.assertTrue(is_target_window_focused("notepad.exe"))
+            self.assertTrue(is_target_window_focused("NOTEPAD"))
+            self.assertTrue(is_target_window_focused("Bloco de Notas"))
+            self.assertFalse(is_target_window_focused("chrome.exe"))
+
+    @patch("core.executor.is_target_window_focused", return_value=False)
+    def test_executor_blocks_when_target_app_unfocused(self, _mock_focus):
+        """Validates executor waits when target application is not focused."""
+        executor = AutoClickerExecutor()
+        executor.configure({
+            "humanization_config": {"target_app_enabled": True, "target_app": "jogo.exe"}
+        })
+        with patch.object(executor, "_sleep_interruptible", return_value=False) as mock_sleep:
+            self.assertFalse(executor._check_conditions_ready())
+            mock_sleep.assert_called_once_with(0.15)
+
+    @patch("core.executor.get_pixel_rgb", return_value=(100, 100, 100))
+    def test_executor_pixel_trigger_match_and_change(self, _mock_rgb):
+        """Validates pixel color trigger for both 'match' and 'change' modes."""
+        executor = AutoClickerExecutor()
+        executor.configure({
+            "humanization_config": {
+                "pixel_trigger_enabled": True,
+                "pixel_x": 10,
+                "pixel_y": 20,
+                "pixel_rgb": [105, 95, 100],
+                "pixel_tolerance": 10,
+                "pixel_mode": "match",
+            }
+        })
+        with patch.object(executor, "_sleep_interruptible", return_value=False):
+            self.assertTrue(executor._check_conditions_ready())
+
+            # Same color in 'change' mode should NOT trigger yet
+            executor.settings["humanization_config"]["pixel_mode"] = "change"
+            self.assertFalse(executor._check_conditions_ready())
 
 
 if __name__ == "__main__":
