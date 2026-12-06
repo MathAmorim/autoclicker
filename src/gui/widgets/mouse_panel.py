@@ -66,12 +66,12 @@ class MousePanel(QWidget):
 
         self.lbl_x = QLabel("X:", self)
         self.spin_x = QSpinBox(self)
-        self.spin_x.setRange(0, 99999)
+        self.spin_x.setRange(-99999, 99999)
         self.spin_x.setEnabled(False)
 
         self.lbl_y = QLabel("Y:", self)
         self.spin_y = QSpinBox(self)
-        self.spin_y.setRange(0, 99999)
+        self.spin_y.setRange(-99999, 99999)
         self.spin_y.setEnabled(False)
 
         self.btn_capture = QPushButton("Capturar Coordenadas", self)

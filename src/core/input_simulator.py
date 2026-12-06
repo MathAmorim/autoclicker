@@ -77,7 +77,7 @@ VK_MAP = {
     'ctrl': 0x11,
     'alt': 0x12,
     'pause': 0x13,
-    'caps_lock': 0x20,
+    'caps_lock': 0x14,
     'esc': 0x1B,
     'space': 0x20,
     'page_up': 0x21,

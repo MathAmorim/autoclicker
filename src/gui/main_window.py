@@ -173,7 +173,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.2.2", self)
+        lbl_version = QLabel("Versão: 1.2.3", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -184,8 +184,8 @@ class MainWindow(QMainWindow):
         left_panel.setFixedWidth(180)
         main_layout.addWidget(left_panel)
 
-        # Right Panel split (Top: Tabs & Settings, Bottom: Logs)
-        right_splitter = QSplitter(Qt.Orientation.Vertical, self)
+        # Right Panel split (Top: Tabs & Settings, Bottom: Collapsible Log)
+        self.right_splitter = QSplitter(Qt.Orientation.Vertical, self)
         
         # Right Top Container
         top_container = QWidget(self)
@@ -195,9 +195,12 @@ class MainWindow(QMainWindow):
 
         # Global Time Settings Group
         time_group = QGroupBox("Configurações Globais de Tempo (Atraso)", self)
-        time_layout = QHBoxLayout(time_group)
-        time_layout.setContentsMargins(15, 20, 15, 12)
-        time_layout.setSpacing(15)
+        time_outer_layout = QVBoxLayout(time_group)
+        time_outer_layout.setContentsMargins(15, 20, 15, 10)
+        time_outer_layout.setSpacing(8)
+
+        time_layout = QHBoxLayout()
+        time_layout.setSpacing(12)
 
         time_layout.addWidget(QLabel("Tipo de Intervalo:", self))
         self.combo_interval_type = QComboBox(self)
@@ -255,6 +258,25 @@ class MainWindow(QMainWindow):
         time_layout.addWidget(self.random_widget, 2)
         self.random_widget.setVisible(False)  # Hide initially
 
+        time_outer_layout.addLayout(time_layout)
+
+        # Safety limit row
+        safety_layout = QHBoxLayout()
+        safety_layout.setSpacing(8)
+        lbl_safety = QLabel("Limite mínimo de segurança:", self)
+        lbl_safety.setStyleSheet("color: #a6adc8; font-size: 12px;")
+        self.spin_safety_limit = QSpinBox(self)
+        self.spin_safety_limit.setRange(1, 5000)
+        self.spin_safety_limit.setValue(10)
+        self.spin_safety_limit.setSuffix(" ms")
+        self.spin_safety_limit.setToolTip(
+            "Intervalo mínimo obrigatório entre ações (aplicado em Mouse, Teclado e Múltiplos Pontos)."
+        )
+        safety_layout.addWidget(lbl_safety)
+        safety_layout.addWidget(self.spin_safety_limit)
+        safety_layout.addStretch()
+        time_outer_layout.addLayout(safety_layout)
+
         top_layout.addWidget(time_group)
 
         # Tabs for Clicker modes
@@ -268,15 +290,16 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.points_panel, "Múltiplos Pontos")
         
         top_layout.addWidget(self.tabs)
-        right_splitter.addWidget(top_container)
+        self.right_splitter.addWidget(top_container)
 
-        # Log Panel (Bottom)
+        # Log Panel (Bottom, collapsed by default)
         self.log_panel = LogPanel(self)
-        right_splitter.addWidget(self.log_panel)
+        self.log_panel.toggled.connect(self._on_log_toggled)
+        self.right_splitter.addWidget(self.log_panel)
 
-        # Set splitter sizes
-        right_splitter.setSizes([420, 180])
-        main_layout.addWidget(right_splitter, 1)
+        # Set splitter sizes (collapsed initially)
+        self.right_splitter.setSizes([580, 34])
+        main_layout.addWidget(self.right_splitter, 1)
 
         # Connect GUI events
         self.combo_interval_type.currentIndexChanged.connect(self._on_interval_type_changed)
@@ -294,6 +317,12 @@ class MainWindow(QMainWindow):
         self.btn_load_profile.clicked.connect(self.load_profile)
         self.btn_export_profile.clicked.connect(self.export_profile_json)
         self.btn_import_profile.clicked.connect(self.import_profile_json)
+
+    def _on_log_toggled(self, expanded: bool):
+        if expanded:
+            self.right_splitter.setSizes([430, 170])
+        else:
+            self.right_splitter.setSizes([580, 34])
 
     def _on_interval_type_changed(self, index):
         is_random = (index == 1)
@@ -354,7 +383,7 @@ class MainWindow(QMainWindow):
             'interval_ms': self.spin_interval.value(),
             'min_ms': self.spin_min.value(),
             'max_ms': self.spin_max.value(),
-            'safety_limit_ms': 10  # 10ms safety threshold
+            'safety_limit_ms': self.spin_safety_limit.value()
         }
 
         # Active mode
@@ -391,6 +420,7 @@ class MainWindow(QMainWindow):
             self.spin_interval.setValue(time_cfg.get('interval_ms', 100))
             self.spin_min.setValue(time_cfg.get('min_ms', 900))
             self.spin_max.setValue(time_cfg.get('max_ms', 1100))
+            self.spin_safety_limit.setValue(time_cfg.get('safety_limit_ms', 10))
 
             # Panels configs
             if 'mouse_config' in data:
@@ -410,12 +440,30 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao ler os dados do perfil:\n{str(e)}")
 
+    def _get_selected_monitor_bounds(self) -> dict | None:
+        """Snapshots the selected monitor geometry on the UI thread for thread-safe worker use."""
+        monitor_idx = self.combo_monitor.currentData()
+        if monitor_idx == 'all':
+            return None
+        from PyQt6.QtWidgets import QApplication
+        screens = QApplication.screens()
+        if 0 <= monitor_idx < len(screens):
+            geom = screens[monitor_idx].geometry()
+            return {
+                'x': geom.x(),
+                'y': geom.y(),
+                'width': geom.width(),
+                'height': geom.height()
+            }
+        return None
+
     def start_automation(self):
         """Launches the execution worker thread."""
         if self.executor.is_active:
             return
 
         config = self.get_full_config()
+        config['monitor_bounds'] = self._get_selected_monitor_bounds()
         self.executor.configure(config)
         self.executor.start()
 
@@ -465,6 +513,7 @@ class MainWindow(QMainWindow):
         self.spin_interval.setEnabled(enabled)
         self.spin_min.setEnabled(enabled)
         self.spin_max.setEnabled(enabled)
+        self.spin_safety_limit.setEnabled(enabled)
         self.btn_load_profile.setEnabled(enabled)
         self.btn_import_profile.setEnabled(enabled)
         self.combo_monitor.setEnabled(enabled)
