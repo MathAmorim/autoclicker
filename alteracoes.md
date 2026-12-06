@@ -1,5 +1,9 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.4.2 — Hotfix Abertura Maximizada e Scrollbar)
+- [x] Aplicativo inicia maximizado (`showMaximized()`) e restaura maximizado ao voltar do Mini-HUD/Bandeja.
+- [x] Largura da barra lateral ajustada para `240px` com margem direita de `14px` para a scrollbar nunca sobrepor os botões.
+
 ## Concluído (v1.4.1 — Hotfix Layout)
 - [x] Barra lateral envolvida em `QScrollArea` com alturas fixas de botão, eliminando sobreposição no tamanho padrão da janela.
 

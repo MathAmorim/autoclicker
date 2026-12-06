@@ -107,14 +107,14 @@ class MainWindow(QMainWindow):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left_scroll.setFixedWidth(212)
+        left_scroll.setFixedWidth(240)
 
         left_panel = QWidget(left_scroll)
         left_panel.setStyleSheet("QPushButton { padding: 4px 6px; min-height: 18px; }")
         left_scroll.setWidget(left_panel)
 
         left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 4, 0)
+        left_layout.setContentsMargins(0, 0, 14, 0)
         left_layout.setSpacing(8)
 
         # 1. Execution Group
@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.4.1", self)
+        lbl_version = QLabel("Versão: 1.4.2", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -507,7 +507,7 @@ class MainWindow(QMainWindow):
 
     def restore_from_mini_hud(self):
         self.mini_hud.hide()
-        self.showNormal()
+        self.showMaximized()
         self.activateWindow()
         self.raise_()
 
