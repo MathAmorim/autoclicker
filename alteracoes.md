@@ -1,5 +1,8 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.4.1 — Hotfix Layout)
+- [x] Barra lateral envolvida em `QScrollArea` com alturas fixas de botão, eliminando sobreposição no tamanho padrão da janela.
+
 ## Concluído (v1.4.0 — Fase 3: UX, Controles e Produtividade)
 - [x] Atalhos globais configuráveis (Iniciar/Pausar/Parar) + modo **Segurar para Clicar (Hold-to-Click)** com teclas ou botões extras do mouse.
 - [x] Gerenciador de perfis nomeados em `profiles/` (criar, salvar, duplicar, renomear, excluir, troca rápida + importar/exportar JSON).

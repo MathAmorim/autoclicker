@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
     QLabel, QComboBox, QSpinBox, QPushButton, QTabWidget,
     QFileDialog, QMessageBox, QSplitter, QListView, QStyledItemDelegate,
-    QGridLayout, QInputDialog, QSystemTrayIcon, QMenu, QApplication
+    QGridLayout, QInputDialog, QSystemTrayIcon, QMenu, QApplication, QScrollArea
 )
 from PyQt6.QtCore import Qt, pyqtSlot, QTimer
 from PyQt6.QtGui import QIcon, QAction
@@ -34,8 +34,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AutoClicker Pro - Leve & Seguro")
-        self.resize(850, 680)
-        self.setMinimumSize(850, 650)
+        self.resize(920, 740)
+        self.setMinimumSize(880, 680)
         self.setStyleSheet(DARK_THEME_QSS)
 
         # Set window icon
@@ -102,45 +102,54 @@ class MainWindow(QMainWindow):
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(10)
 
-        # Left Panel (Execution controls & profiles)
-        left_panel = QWidget(self)
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(10)
+        # Left Panel wrapped in a QScrollArea so buttons never squish or overlap
+        left_scroll = QScrollArea(self)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setFixedWidth(212)
 
-        # 1. Execution Group (Reduced margins and button heights)
-        exec_group = QGroupBox("Controles", self)
+        left_panel = QWidget(left_scroll)
+        left_panel.setStyleSheet("QPushButton { padding: 4px 6px; min-height: 18px; }")
+        left_scroll.setWidget(left_panel)
+
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(0, 0, 4, 0)
+        left_layout.setSpacing(8)
+
+        # 1. Execution Group
+        exec_group = QGroupBox("Controles", left_panel)
         exec_layout = QVBoxLayout(exec_group)
         exec_layout.setContentsMargins(8, 12, 8, 8)
         exec_layout.setSpacing(6)
 
-        self.btn_start = QPushButton("Iniciar (F6)", self)
+        self.btn_start = QPushButton("Iniciar (F6)", exec_group)
         self.btn_start.setObjectName("btn_start")
-        self.btn_start.setMinimumHeight(32)
+        self.btn_start.setFixedHeight(32)
         
-        self.btn_pause = QPushButton("Pausar (F7)", self)
+        self.btn_pause = QPushButton("Pausar (F7)", exec_group)
         self.btn_pause.setObjectName("btn_pause")
-        self.btn_pause.setMinimumHeight(26)
+        self.btn_pause.setFixedHeight(28)
         self.btn_pause.setEnabled(False)
 
-        self.btn_stop = QPushButton("Parar (F8)", self)
+        self.btn_stop = QPushButton("Parar (F8)", exec_group)
         self.btn_stop.setObjectName("btn_stop")
-        self.btn_stop.setMinimumHeight(32)
+        self.btn_stop.setFixedHeight(32)
         self.btn_stop.setEnabled(False)
 
-        self.lbl_status = QLabel("Status: <b>PARADO</b>", self)
+        self.lbl_status = QLabel("Status: <b>PARADO</b>", exec_group)
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_status.setStyleSheet("font-size: 13px; color: #a6adc8; padding: 2px;")
 
-        self.btn_hotkeys = QPushButton("Atalhos / Hold", self)
-        self.btn_hotkeys.setMinimumHeight(24)
+        self.btn_hotkeys = QPushButton("Atalhos / Hold", exec_group)
+        self.btn_hotkeys.setFixedHeight(26)
 
         hud_row = QHBoxLayout()
         hud_row.setSpacing(4)
-        self.btn_mini_hud = QPushButton("Mini-HUD", self)
-        self.btn_mini_hud.setMinimumHeight(24)
-        self.btn_tray = QPushButton("Bandeja", self)
-        self.btn_tray.setMinimumHeight(24)
+        self.btn_mini_hud = QPushButton("Mini-HUD", exec_group)
+        self.btn_mini_hud.setFixedHeight(26)
+        self.btn_tray = QPushButton("Bandeja", exec_group)
+        self.btn_tray.setFixedHeight(26)
         hud_row.addWidget(self.btn_mini_hud)
         hud_row.addWidget(self.btn_tray)
 
@@ -153,33 +162,33 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(exec_group)
 
         # 2. Profiles Group (Named profiles manager + Import/Export)
-        profile_group = QGroupBox("Perfis", self)
+        profile_group = QGroupBox("Perfis", left_panel)
         profile_outer = QVBoxLayout(profile_group)
         profile_outer.setContentsMargins(8, 12, 8, 8)
         profile_outer.setSpacing(6)
 
-        self.combo_profiles = QComboBox(self)
+        self.combo_profiles = QComboBox(profile_group)
         self.combo_profiles.setView(QListView())
         self.combo_profiles.setItemDelegate(QStyledItemDelegate())
         profile_outer.addWidget(self.combo_profiles)
 
         profile_layout = QGridLayout()
-        profile_layout.setSpacing(4)
+        profile_layout.setSpacing(5)
 
-        self.btn_save_profile = QPushButton("Salvar", self)
-        self.btn_new_profile = QPushButton("Novo", self)
-        self.btn_dup_profile = QPushButton("Duplicar", self)
-        self.btn_ren_profile = QPushButton("Renomear", self)
-        self.btn_del_profile = QPushButton("Excluir", self)
-        self.btn_import_profile = QPushButton("Importar", self)
-        self.btn_export_profile = QPushButton("Exportar", self)
+        self.btn_save_profile = QPushButton("Salvar", profile_group)
+        self.btn_new_profile = QPushButton("Novo", profile_group)
+        self.btn_dup_profile = QPushButton("Duplicar", profile_group)
+        self.btn_ren_profile = QPushButton("Renomear", profile_group)
+        self.btn_del_profile = QPushButton("Excluir", profile_group)
+        self.btn_import_profile = QPushButton("Importar", profile_group)
+        self.btn_export_profile = QPushButton("Exportar", profile_group)
 
         for btn in [
             self.btn_save_profile, self.btn_new_profile, self.btn_dup_profile,
             self.btn_ren_profile, self.btn_del_profile,
             self.btn_import_profile, self.btn_export_profile
         ]:
-            btn.setMinimumHeight(24)
+            btn.setFixedHeight(26)
 
         profile_layout.addWidget(self.btn_save_profile, 0, 0)
         profile_layout.addWidget(self.btn_new_profile, 0, 1)
@@ -239,7 +248,7 @@ class MainWindow(QMainWindow):
         version_layout = QVBoxLayout(version_group)
         version_layout.setContentsMargins(8, 10, 8, 10)
         
-        lbl_version = QLabel("Versão: 1.4.0", self)
+        lbl_version = QLabel("Versão: 1.4.1", self)
         lbl_version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_version.setStyleSheet("color: #a6adc8; font-weight: bold; font-size: 11px;")
         
@@ -247,8 +256,7 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(version_group)
 
         left_layout.addStretch()
-        left_panel.setFixedWidth(180)
-        main_layout.addWidget(left_panel)
+        main_layout.addWidget(left_scroll)
 
         # Right Panel split (Top: Tabs & Settings, Bottom: Collapsible Log)
         self.right_splitter = QSplitter(Qt.Orientation.Vertical, self)
