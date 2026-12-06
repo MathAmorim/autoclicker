@@ -1,5 +1,14 @@
 # Alterações e Backlog de Futuras Atualizações
 
+## Concluído (v1.2.3 — Fase 1: Estabilidade)
+- [x] Combinações de teclas (`ctrl+c`, etc.) corrigidas no modo Sequência de Teclado.
+- [x] Corrigido mapeamento de `caps_lock` (`0x14`).
+- [x] Suporte a coordenadas negativas (multi-monitor à esquerda/acima).
+- [x] Log de eventos recolhível (oculto por padrão), sem spam por clique e limitado a 300 linhas.
+- [x] Limite de segurança (`safety_limit_ms`) configurável na UI e aplicado em todos os modos.
+- [x] Snapshot de geometria de monitor na UI thread (thread-safe).
+- [x] Proteção em `ProfileManager.save_profile` para nomes sem diretório e 9 testes unitários passando.
+
 ## Concluído (v1.2.2)
 - [x] Interface de múltiplos cliques (`PointsPanel`): corrigido problema de pontos ocultos com barra de rolagem.
 

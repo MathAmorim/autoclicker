@@ -122,25 +122,26 @@ class AutoClickerExecutor(QThread):
             return val * mult
 
 
+    def _get_safety_limit_sec(self) -> float:
+        """Returns the minimum safe interval in seconds (at least 1ms)."""
+        time_cfg = self.settings.get('time_config', {})
+        safety_ms = max(1.0, float(time_cfg.get('safety_limit_ms', 10)))
+        return safety_ms / 1000.0
+
     def _restrict_to_monitor(self, x: int, y: int) -> tuple[int, int]:
-        """Clamps coordinate (x, y) to the geometry of the selected monitor, if applicable."""
-        monitor_idx = self.settings.get('monitor', 'all')
-        if monitor_idx == 'all':
+        """Clamps coordinate (x, y) to the snapshotted monitor geometry, if applicable."""
+        bounds = self.settings.get('monitor_bounds')
+        if not bounds:
             return x, y
-            
-        from PyQt6.QtWidgets import QApplication
-        screens = QApplication.screens()
-        if 0 <= monitor_idx < len(screens):
-            geom = screens[monitor_idx].geometry()
-            x_min = geom.x()
-            x_max = geom.x() + geom.width() - 1
-            y_min = geom.y()
-            y_max = geom.y() + geom.height() - 1
-            
-            rx = max(x_min, min(x, x_max))
-            ry = max(y_min, min(y, y_max))
-            return rx, ry
-        return x, y
+
+        x_min = bounds['x']
+        x_max = bounds['x'] + bounds['width'] - 1
+        y_min = bounds['y']
+        y_max = bounds['y'] + bounds['height'] - 1
+
+        rx = max(x_min, min(x, x_max))
+        ry = max(y_min, min(y, y_max))
+        return rx, ry
 
     def _run_mouse_loop(self):
         mouse_cfg = self.settings.get('mouse_config', {})
@@ -149,9 +150,7 @@ class AutoClickerExecutor(QThread):
         location_type = mouse_cfg.get('location_type', 'current')
         coords = mouse_cfg.get('coords', (0, 0))
 
-        # Check safety threshold
-        time_cfg = self.settings.get('time_config', {})
-        min_safety = float(time_cfg.get('safety_limit_ms', 10)) / 1000.0
+        min_safety = self._get_safety_limit_sec()
 
         while not self._stop_event.is_set():
             # Check pause state
@@ -163,29 +162,21 @@ class AutoClickerExecutor(QThread):
             if location_type == 'fixed':
                 x, y = coords
                 x, y = self._restrict_to_monitor(x, y)
-                pos_str = f"em ({x}, {y})"
             else:
                 cx, cy = WindowsInputSimulator.get_cursor_position()
                 rx, ry = self._restrict_to_monitor(cx, cy)
                 if rx != cx or ry != cy:
                     x, y = rx, ry
-                    pos_str = f"na posição atual ajustada para ({x}, {y})"
-                else:
-                    pos_str = "na posição atual"
 
             # Execute mouse action
             try:
-                self.log_message.emit('info', f"Clique {button} ({action}) {pos_str}")
                 WindowsInputSimulator.click_mouse(button, action, x, y)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique: {str(e)}")
                 break
 
             # Calculate and execute delay
-            delay = self._get_interval()
-            if delay < min_safety:
-                delay = min_safety
-            
+            delay = max(self._get_interval(), min_safety)
             if self._sleep_interruptible(delay):
                 break
 
@@ -198,61 +189,61 @@ class AutoClickerExecutor(QThread):
             self.log_message.emit('warning', "Nenhuma tecla configurada para o teclado.")
             return
 
+        min_safety = self._get_safety_limit_sec()
+
         while not self._stop_event.is_set():
             if self._wait_if_paused():
                 break
 
             try:
                 if action_type == 'tap':
-                    # Single key tap
                     for key in keys_input:
-                        self.log_message.emit('info', f"Pressionando tecla: {key}")
                         WindowsInputSimulator.tap_key(key)
                 elif action_type == 'press':
-                    # Press and hold keys
                     for key in keys_input:
-                        self.log_message.emit('info', f"Segurando tecla: {key}")
                         WindowsInputSimulator.press_key(key)
                 elif action_type == 'release':
-                    # Release keys
                     for key in keys_input:
-                        self.log_message.emit('info', f"Soltando tecla: {key}")
                         WindowsInputSimulator.release_key(key)
                 elif action_type == 'combination':
-                    # Key combination (e.g. ['ctrl', 'c'])
-                    self.log_message.emit('info', f"Enviando combinação: {', '.join(keys_input)}")
                     WindowsInputSimulator.send_combination(keys_input)
                 elif action_type == 'sequence':
-                    # Custom sequence of keys with delays in between
-                    # Format of keys_input for sequence: [{"key": "a", "delay": 500}, ...]
+                    # Format of keys_input for sequence: [{"key": "ctrl+c", "delay": 500}, ...]
                     for step in keys_input:
                         if self._stop_event.is_set() or self._wait_if_paused():
                             break
-                        key = step.get('key', '')
-                        delay_ms = step.get('delay', 100)
-                        
-                        self.log_message.emit('info', f"Sequência: pressionando {key}")
-                        WindowsInputSimulator.tap_key(key)
-                        
-                        if self._sleep_interruptible(delay_ms / 1000.0):
+                        key = step.get('key', '').strip()
+                        delay_ms = float(step.get('delay', 100))
+
+                        if '+' in key:
+                            combo_keys = [k.strip() for k in key.split('+') if k.strip()]
+                            if combo_keys:
+                                WindowsInputSimulator.send_combination(combo_keys)
+                        elif key:
+                            WindowsInputSimulator.tap_key(key)
+
+                        step_delay = max(delay_ms / 1000.0, min_safety)
+                        if self._sleep_interruptible(step_delay):
                             break
             except Exception as e:
                 self.log_message.emit('error', f"Erro no teclado: {str(e)}")
                 break
 
             # Normal interval delay for the loop
-            delay = self._get_interval()
+            delay = max(self._get_interval(), min_safety)
             if self._sleep_interruptible(delay):
                 break
 
     def _run_points_loop(self):
         points_cfg = self.settings.get('points_config', {})
         points = points_cfg.get('points', [])  # list of dicts: {"x": 100, "y": 200, "delay": 500, "button": "left"}
-        loop_mode = points_cfg.get('loop_mode', 'sequential') # sequential, cycle
+        loop_mode = points_cfg.get('loop_mode', 'sequential') # sequential, once
 
         if not points:
             self.log_message.emit('warning', "Nenhum ponto de clique configurado.")
             return
+
+        min_safety = self._get_safety_limit_sec()
 
         # Sequential or custom cycle points loop
         point_index = 0
@@ -278,10 +269,9 @@ class AutoClickerExecutor(QThread):
             else: # 'ms'
                 pt_delay = pt_delay_val * 0.001
 
+            pt_delay = max(pt_delay, min_safety)
+
             try:
-                pt_name = pt.get('name', '-')
-                pt_name_str = f" [{pt_name}]" if pt_name and pt_name != "-" else ""
-                self.log_message.emit('info', f"Ponto {point_index + 1}{pt_name_str}: Clique {button} em ({x}, {y})")
                 WindowsInputSimulator.click_mouse(button, action, x, y)
             except Exception as e:
                 self.log_message.emit('error', f"Erro no clique do ponto: {str(e)}")
@@ -294,8 +284,6 @@ class AutoClickerExecutor(QThread):
             # Advance index
             point_index = (point_index + 1) % len(points)
             
-            # If sequential (run once per cycle), we could break or loop. Standard is continuous loop of the points sequence.
-            # If we need single sequence execution, we can handle it via settings.
             if loop_mode == 'once' and point_index == 0:
                 self.log_message.emit('info', "Sequência de múltiplos pontos executada uma vez.")
                 break

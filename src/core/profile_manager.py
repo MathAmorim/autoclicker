@@ -8,8 +8,10 @@ class ProfileManager:
     def save_profile(filepath: str, data: dict) -> bool:
         """Saves configuration data dictionary to a JSON file."""
         try:
-            # Ensure the directory exists
-            os.makedirs(os.path.dirname(filepath), exist_ok=True)
+            # Ensure the directory exists (skip if filepath has no parent dir)
+            parent_dir = os.path.dirname(filepath)
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
             
             with open(filepath, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=4, ensure_ascii=False)
